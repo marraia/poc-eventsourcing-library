@@ -47,3 +47,29 @@ export function EventStoreBadge() {
     </span>
   )
 }
+
+/**
+ * Etiqueta para as telas que leem o histórico (ex.: comparar versões): só aparece quando o event store está em
+ * outro banco, deixando claro que as versões comparadas vêm de lá, e não do banco da tabela payments.
+ */
+export function EventLogLocationTag() {
+  const { api } = useSession()
+  const [status, setStatus] = useState<EventStoreStatus | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    api.eventStoreStatus().then((s) => { if (alive) setStatus(s) }).catch(() => {})
+    return () => { alive = false }
+  }, [api])
+
+  if (!status || status.mode === 'same-database') return null
+
+  return (
+    <span
+      className="store-badge store-remote"
+      title={`As versões vêm do event store (${status.eventLogDatabase}), que está em outro banco. A tabela payments fica em ${status.stateDatabase}.`}
+    >
+      Event store em outro banco <code>{status.eventLogDatabase}</code>
+    </span>
+  )
+}

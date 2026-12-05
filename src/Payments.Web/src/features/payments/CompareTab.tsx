@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Payment, PaymentHistory } from '../../api/types'
+import { EventLogLocationTag } from '../../app/EventStoreBadge'
 import { useSession } from '../../app/session'
 import { ErrorBox } from '../../components/Feedback'
 import { FIELD_LABELS, formatFieldValue } from '../../lib/format'
@@ -36,6 +37,7 @@ export function CompareTab({ history }: { history: PaymentHistory }) {
 
   return (
     <>
+      <EventLogLocationTag />
       <p className="tab-hint">
         Escolha duas versões. As diferenças se acumulam: comparar v1 com a atual mostra tudo o que mudou desde a inclusão.
       </p>

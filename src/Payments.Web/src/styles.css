@@ -85,6 +85,8 @@ input[type="range"] { flex: 1; accent-color: var(--accent); padding: 0; border: 
 .store-pending .store-outbox { color: var(--warn); }
 .store-error { border-color: var(--bad); color: var(--bad); }
 .store-error .store-outbox { color: var(--bad); }
+.store-remote { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; margin-bottom: 10px; }
+.store-remote code { color: var(--accent); }
 .session .customer input { width: 300px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
 
 .split { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 16px; padding: 16px 20px; min-height: 0; }
