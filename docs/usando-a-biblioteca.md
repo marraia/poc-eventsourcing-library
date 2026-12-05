@@ -286,11 +286,16 @@ Quando um pagamento é alterado:
 
 1. **Na transação do banco principal:** atualiza `payments`, atualiza `es_streams` e coloca o evento em `es_outbox`.
    Não existe transação entre dois servidores, por isso o evento fica primeiro nessa caixa de saída.
-2. **Cerca de 1 segundo depois:** um processo em segundo plano da biblioteca pega o evento da `es_outbox` e grava em
-   `es_events` no `eventstore`. A linha da outbox é marcada como entregue (`delivered_at`) e apagada depois de 1 dia.
+2. **Cerca de 1 segundo depois:** um processo em segundo plano da biblioteca (`OutboxDeliveryWorker`) pega os eventos
+   da `es_outbox` em lotes de até 200, grava todos de uma vez em `es_events` no `eventstore` e, só depois disso,
+   **apaga** essas linhas da outbox. Por isso a `es_outbox` normalmente aparece **vazia**: ela só guarda o que ainda
+   está a caminho.
 
 Se o `eventstore` cair, a aplicação continua gravando: os eventos se acumulam na `es_outbox` e são entregues quando ele
-voltar. Nada se perde.
+voltar. Nada se perde, nada se duplica (se uma entrega se repetir, o `eventstore` reconhece o evento pelo `event_id`).
+
+**Vazão medida neste Docker:** cerca de **2.000 eventos por segundo** (20 mil eventos entregues em ~10 segundos).
+Os detalhes (lotes, índice, por que apagar na entrega) estão no ADR-0002 da biblioteca.
 
 ### Onde olhar cada coisa
 
@@ -299,7 +304,7 @@ voltar. Nada se perde.
 | o pagamento como está hoje | `payments` | `payments` no banco principal (13308) |
 | o histórico (eventos) | `es_events` | **`es_events` no `eventstore` (13309)** |
 | em que versão cada pagamento está | `es_streams` | `es_streams` no banco principal (13308) |
-| eventos a caminho do outro banco | não existe | `es_outbox` no banco principal (13308), com `delivered_at` vazio |
+| eventos a caminho do outro banco | não existe | `es_outbox` no banco principal (13308); vazia quando está tudo entregue |
 
 ### Strings de conexão
 
@@ -320,8 +325,8 @@ No banco principal (13307 ou 13308):
 ```sql
 SELECT * FROM payments;
 SELECT stream_id, version, updated_at FROM es_streams;
-SELECT id, stream_id, version, created_at, delivered_at, attempts, last_error
-FROM es_outbox ORDER BY id DESC;   -- só no exemplo 2
+SELECT id, stream_id, version, created_at, attempts, last_error
+FROM es_outbox ORDER BY id;   -- só no exemplo 2: o que ainda não chegou ao eventstore
 ```
 
 No banco do histórico (13307 no exemplo 1, 13309 no exemplo 2):

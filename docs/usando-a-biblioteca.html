@@ -361,16 +361,17 @@ docker compose up -d --build outro-banco-web    # só o exemplo 2</code></pre>
 <p>Quando um pagamento é alterado:</p>
 <ol>
 <li><strong>Na transação do banco principal:</strong> atualiza <code>payments</code>, atualiza <code>es_streams</code> e coloca o evento em <code>es_outbox</code>. Não existe transação entre dois servidores, por isso o evento fica primeiro nessa caixa de saída.</li>
-<li><strong>Cerca de 1 segundo depois:</strong> um processo em segundo plano da biblioteca pega o evento da <code>es_outbox</code> e grava em <code>es_events</code> no <code>eventstore</code>. A linha da outbox é marcada como entregue (<code>delivered_at</code>) e apagada depois de 1 dia.</li>
+<li><strong>Cerca de 1 segundo depois:</strong> um processo em segundo plano da biblioteca (<code>OutboxDeliveryWorker</code>) pega os eventos da <code>es_outbox</code> em lotes de até 200, grava todos de uma vez em <code>es_events</code> no <code>eventstore</code> e, só depois disso, <strong>apaga</strong> essas linhas da outbox. Por isso a <code>es_outbox</code> normalmente aparece <strong>vazia</strong>: ela só guarda o que ainda está a caminho.</li>
 </ol>
-<p>Se o <code>eventstore</code> cair, a aplicação continua gravando: os eventos se acumulam na <code>es_outbox</code> e são entregues quando ele voltar. Nada se perde.</p>
+<p>Se o <code>eventstore</code> cair, a aplicação continua gravando: os eventos se acumulam na <code>es_outbox</code> e são entregues quando ele voltar. Nada se perde, nada se duplica (se uma entrega se repetir, o <code>eventstore</code> reconhece o evento pelo <code>event_id</code>).</p>
+<p><strong>Vazão medida neste Docker:</strong> cerca de <strong>2.000 eventos por segundo</strong> (20 mil eventos entregues em ~10 segundos). Os detalhes (lotes, índice, por que apagar na entrega) estão no ADR-0002 da biblioteca.</p>
 <h3>Onde olhar cada coisa</h3>
 <table>
 <tr><th>Quero ver…</th><th>Exemplo 1 (13307)</th><th>Exemplo 2</th></tr>
 <tr><td>o pagamento como está hoje</td><td><code>payments</code></td><td><code>payments</code> no banco principal (13308)</td></tr>
 <tr><td>o histórico (eventos)</td><td><code>es_events</code></td><td><strong><code>es_events</code> no <code>eventstore</code> (13309)</strong></td></tr>
 <tr><td>em que versão cada pagamento está</td><td><code>es_streams</code></td><td><code>es_streams</code> no banco principal (13308)</td></tr>
-<tr><td>eventos a caminho do outro banco</td><td>não existe</td><td><code>es_outbox</code> no banco principal (13308), com <code>delivered_at</code> vazio</td></tr>
+<tr><td>eventos a caminho do outro banco</td><td>não existe</td><td><code>es_outbox</code> no banco principal (13308); vazia quando está tudo entregue</td></tr>
 </table>
 <h3>Strings de conexão</h3>
 <table>
@@ -384,8 +385,8 @@ docker compose up -d --build outro-banco-web    # só o exemplo 2</code></pre>
 <p>No banco principal (13307 ou 13308):</p>
 <pre><code>SELECT * FROM payments;
 SELECT stream_id, version, updated_at FROM es_streams;
-SELECT id, stream_id, version, created_at, delivered_at, attempts, last_error
-FROM es_outbox ORDER BY id DESC;   -- só no exemplo 2</code></pre>
+SELECT id, stream_id, version, created_at, attempts, last_error
+FROM es_outbox ORDER BY id;   -- só no exemplo 2: o que ainda não chegou ao eventstore</code></pre>
 <p>No banco do histórico (13307 no exemplo 1, 13309 no exemplo 2):</p>
 <pre><code>SELECT position, stream_id, version, event_type, source, performed_by, occurred_at, data
 FROM es_events
