@@ -106,7 +106,7 @@ Se os containers `api` e `web` estiverem rodando, pare-os antes (`docker compose
 - **Como o Event Sourcing funciona aqui:** [`docs/event-sourcing.md`](docs/event-sourcing.md) (ou abra [`docs/event-sourcing.html`](docs/event-sourcing.html) no navegador)
 - Testes: `dotnet test`
 - Testes de integração (`tests/Payments.IntegrationTests`) sobem um MySQL 8.4 real com Testcontainers: precisam do Docker rodando
-- Para olhar o banco (DBeaver, Workbench, `mysql`): `localhost:13307`, banco `payments`, tabelas `payments` (a sua) e `es_events`, `es_streams` (da biblioteca)
+- Para olhar os bancos (DBeaver, Workbench, `mysql`): strings de conexão, o que é cada banco e consultas úteis em [docs/usando-a-biblioteca.md, seção 10](docs/usando-a-biblioteca.md#10-olhando-os-bancos-o-que-é-cada-um)
 
 O header `X-User-Id` identifica quem fez a operação. Na POC é um header; em produção viria do token.
 
