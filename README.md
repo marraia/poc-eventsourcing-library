@@ -40,13 +40,14 @@ nada é compartilhado. O código é o mesmo: muda só a configuração `EventSto
 |---|---|---|
 | Frontend | http://localhost:5174 | http://localhost:5175 |
 | API (Scalar) | http://localhost:5098/scalar | http://localhost:5099/scalar |
-| Banco principal: tabela `payments` + `es_streams` | `es-mesmo-banco-mysql`, `localhost:13307` | `es-outro-banco-mysql`, `localhost:13308` |
-| Eventos (`es_events`) | no mesmo banco principal | **`es-outro-banco-eventstore`, `localhost:13309`** |
-| Outbox (`es_outbox`) | não usa | no banco principal |
+| Banco principal | `es-mesmo-banco-mysql`, `localhost:13307` | `es-outro-banco-mysql`, `localhost:13308` |
+| Tabelas no banco principal | `payments`, `es_streams`, `es_events`, `es_settings`, `es_schema_history` | `payments`, `es_streams`, **`es_outbox`**, `es_settings`, `es_schema_history` |
+| Banco do histórico | o próprio banco principal | **`es-outro-banco-eventstore`, `localhost:13309`**: só `es_events` e `es_schema_history` |
 | `EventStore:Mode` | `SameDatabase` | `SeparateDatabase` + `ConnectionStrings:EventStore` |
 
 Bancos: `payments` (usuário `payments`, senha `payments`) nas portas 13307 e 13308; `eventstore` (usuário `eventstore`,
-senha `eventstore`) na 13309. O que é cada banco, strings de conexão e consultas úteis:
+senha `eventstore`) na 13309. Cada banco tem **só as tabelas que o papel dele exige**. Por que cada uma está lá,
+strings de conexão e consultas úteis:
 [docs/usando-a-biblioteca.md, seção 10](docs/usando-a-biblioteca.md#10-os-dois-exemplos-e-os-bancos-de-cada-um).
 
 Para subir só um exemplo: `docker compose up -d --build mesmo-banco-web` ou `docker compose up -d --build outro-banco-web`.

@@ -166,17 +166,27 @@ Em produção no Cloud SQL, a captura pode trocar para Google Datastream sem mud
 
 ## 8. O que fica no banco
 
-| Tabela | De quem | Para quê |
-|---|---|---|
-| `payments` | do sistema (intocada) | estado atual |
-| `es_events` | da biblioteca | os eventos: intenção, metadados e cópia da linha (append-only) |
-| `es_streams` | da biblioteca | versão atual e impressão digital de cada linha (concorrência e detecção do legado) |
-| `es_settings`, `es_schema_history` | da biblioteca | marcadores (carga inicial) e versão do schema |
-| `es_outbox` | da biblioteca | eventos a caminho do event store em outro banco (só no modo outro banco) |
-| `es_checkpoints`, `es_subject_keys` | da biblioteca | reservadas para projeções e LGPD (fases seguintes) |
+A biblioteca cria **só as tabelas que o papel de cada banco exige**; nenhuma fica vazia sem uso.
 
-Em produção, o schema vai por GMUD: `SchemaMode.Validate` na aplicação e o script de
-`MySqlEventStoreSchema.GenerateScript()` anexado à mudança.
+| Tabela | De quem | Para quê | Em qual banco |
+|---|---|---|---|
+| `payments` | do sistema (intocada) | estado atual | banco principal |
+| `es_streams` | da biblioteca | versão atual, impressão digital e cópia de cada linha (conflito de versão, detecção do legado, restauração de excluídos) | banco principal: é gravada **na mesma transação** de `payments` |
+| `es_settings` | da biblioteca | marcadores internos (ex.: carga inicial concluída) | banco principal |
+| `es_events` | da biblioteca | os eventos: intenção, metadados e cópia da linha (append-only) | no banco do histórico: o principal (exemplo 1) ou o `eventstore` (exemplo 2) |
+| `es_outbox` | da biblioteca | eventos a caminho do outro banco | só no banco principal do **exemplo 2** |
+| `es_schema_history` | da biblioteca | versão e partes do schema aplicadas naquele banco | em todo banco com tabelas `es_*` |
+
+Em produção, o schema vai por GMUD: `SchemaMode.Validate` na aplicação e um script de
+`MySqlEventStoreSchema.GenerateScript(...)` **para cada banco** anexado à mudança:
+
+```csharp
+// Exemplo 1: tudo no mesmo banco
+MySqlEventStoreSchema.GenerateScript(0, SchemaParts.SameDatabase);      // es_streams, es_settings, es_events
+// Exemplo 2: um script para cada banco
+MySqlEventStoreSchema.GenerateScript(0, SchemaParts.StateDatabase);     // banco principal: es_streams, es_settings, es_outbox
+MySqlEventStoreSchema.GenerateScript(0, SchemaParts.EventLogDatabase);  // eventstore: es_events
+```
 
 ## 9. Event store no mesmo banco ou em outro banco
 
@@ -240,9 +250,11 @@ docker compose up -d --build outro-banco-web    # só o exemplo 2
 ```
 es-mesmo-banco-mysql (13307)
 └── banco payments
-    ├── payments      ← a tabela legada (estado atual)
-    ├── es_streams    ← controle: versão atual de cada pagamento
-    └── es_events     ← o histórico: todos os eventos
+    ├── payments           ← a tabela legada (estado atual)
+    ├── es_streams         ← controle: versão atual e cópia de cada pagamento
+    ├── es_events          ← o histórico: todos os eventos
+    ├── es_settings        ← marcador: carga inicial já feita
+    └── es_schema_history  ← versão do schema aplicada (partes: state, event-log)
 ```
 
 Quando um pagamento é alterado, tudo acontece numa **única transação**:
@@ -256,12 +268,19 @@ Ou grava tudo, ou nada. O histórico nunca fica atrasado, e **uma conexão só m
 ### Exemplo 2: histórico em outro banco
 
 ```
-es-outro-banco-mysql (13308)                 es-outro-banco-eventstore (13309)
-└── banco payments                           └── banco eventstore
-    ├── payments    ← a tabela legada            └── es_events   ← o histórico fica AQUI
-    ├── es_streams  ← controle de versões                ▲
-    └── es_outbox   ← "caixa de saída" ──────────────────┘ (~1 segundo depois)
+es-outro-banco-mysql (13308)                      es-outro-banco-eventstore (13309)
+└── banco payments                                └── banco eventstore
+    ├── payments           ← a tabela legada          ├── es_events          ← o histórico fica AQUI
+    ├── es_streams         ← controle de versões      └── es_schema_history  ← versão do schema (parte: event-log)
+    ├── es_outbox          ← "caixa de saída" ──────────────▲ (~1 segundo depois)
+    ├── es_settings        ← marcador: carga inicial já feita
+    └── es_schema_history  ← versão do schema (partes: state, outbox)
 ```
+
+**Por que o banco principal tem tabelas `es_*` mesmo com o histórico em outro banco?** Porque `es_streams` e
+`es_outbox` são gravadas **na mesma transação** do `INSERT`/`UPDATE`/`DELETE` em `payments`. Se o evento fosse direto
+para o outro servidor, não haveria uma transação única: uma falha no meio deixaria a tabela alterada sem histórico.
+Note que **não existe `es_events` no banco principal** e que o `eventstore` só tem o histórico.
 
 Quando um pagamento é alterado:
 

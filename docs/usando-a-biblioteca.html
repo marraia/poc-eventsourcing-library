@@ -282,16 +282,22 @@ transaction.Commit();</code></pre>
 </table>
 <p>Esses eventos aparecem com origem <code>legacy</code> e autor <code>legacy-system</code>. Limitações (da reconciliação, não do desenho): duas mudanças do legado no mesmo intervalo viram uma só; a hora é a da detecção; não há autor real nem motivo. Em produção no Cloud SQL, a captura pode trocar para Google Datastream sem mudar os eventos.</p>
 <h2 id="s8">8. O que fica no banco</h2>
+<p>A biblioteca cria <strong>só as tabelas que o papel de cada banco exige</strong>; nenhuma fica vazia sem uso.</p>
 <table>
-<tr><th>Tabela</th><th>De quem</th><th>Para quê</th></tr>
-<tr><td><code>payments</code></td><td>do sistema (intocada)</td><td>estado atual</td></tr>
-<tr><td><code>es_events</code></td><td>da biblioteca</td><td>os eventos: intenção, metadados e cópia da linha (append-only)</td></tr>
-<tr><td><code>es_streams</code></td><td>da biblioteca</td><td>versão atual e impressão digital de cada linha (concorrência e detecção do legado)</td></tr>
-<tr><td><code>es_settings</code>, <code>es_schema_history</code></td><td>da biblioteca</td><td>marcadores (carga inicial) e versão do schema</td></tr>
-<tr><td><code>es_outbox</code></td><td>da biblioteca</td><td>eventos a caminho do event store em outro banco (só no modo outro banco)</td></tr>
-<tr><td><code>es_checkpoints</code>, <code>es_subject_keys</code></td><td>da biblioteca</td><td>reservadas para projeções e LGPD (fases seguintes)</td></tr>
+<tr><th>Tabela</th><th>De quem</th><th>Para quê</th><th>Em qual banco</th></tr>
+<tr><td><code>payments</code></td><td>do sistema (intocada)</td><td>estado atual</td><td>banco principal</td></tr>
+<tr><td><code>es_streams</code></td><td>da biblioteca</td><td>versão atual, impressão digital e cópia de cada linha (conflito de versão, detecção do legado, restauração de excluídos)</td><td>banco principal: é gravada <strong>na mesma transação</strong> de <code>payments</code></td></tr>
+<tr><td><code>es_settings</code></td><td>da biblioteca</td><td>marcadores internos (ex.: carga inicial concluída)</td><td>banco principal</td></tr>
+<tr><td><code>es_events</code></td><td>da biblioteca</td><td>os eventos: intenção, metadados e cópia da linha (append-only)</td><td>no banco do histórico: o principal (exemplo 1) ou o <code>eventstore</code> (exemplo 2)</td></tr>
+<tr><td><code>es_outbox</code></td><td>da biblioteca</td><td>eventos a caminho do outro banco</td><td>só no banco principal do <strong>exemplo 2</strong></td></tr>
+<tr><td><code>es_schema_history</code></td><td>da biblioteca</td><td>versão e partes do schema aplicadas naquele banco</td><td>em todo banco com tabelas <code>es_*</code></td></tr>
 </table>
-<p>Em produção, o schema vai por GMUD: <code>SchemaMode.Validate</code> na aplicação e o script de <code>MySqlEventStoreSchema.GenerateScript()</code> anexado à mudança.</p>
+<p>Em produção, o schema vai por GMUD: <code>SchemaMode.Validate</code> na aplicação e um script de <code>MySqlEventStoreSchema.GenerateScript(...)</code> <strong>para cada banco</strong> anexado à mudança:</p>
+<pre><code>// Exemplo 1: tudo no mesmo banco
+MySqlEventStoreSchema.GenerateScript(0, SchemaParts.SameDatabase);      // es_streams, es_settings, es_events
+// Exemplo 2: um script para cada banco
+MySqlEventStoreSchema.GenerateScript(0, SchemaParts.StateDatabase);     // banco principal: es_streams, es_settings, es_outbox
+MySqlEventStoreSchema.GenerateScript(0, SchemaParts.EventLogDatabase);  // eventstore: es_events</code></pre>
 <h2 id="s9">9. Event store no mesmo banco ou em outro banco</h2>
 <p>Onde os eventos ficam é <strong>decisão de quem implementa</strong>, por configuração. Os comandos (seção 5) e as consultas (seção 6) são <strong>os mesmos</strong> nas duas opções.</p>
 <pre><code>"EventStore": { "Mode": "SameDatabase" }          // padrão: es_events no banco da tabela payments
@@ -331,9 +337,11 @@ docker compose up -d --build outro-banco-web    # só o exemplo 2</code></pre>
 <h3>Exemplo 1: tudo no mesmo banco</h3>
 <pre><code>es-mesmo-banco-mysql (13307)
 └── banco payments
-    ├── payments      ← a tabela legada (estado atual)
-    ├── es_streams    ← controle: versão atual de cada pagamento
-    └── es_events     ← o histórico: todos os eventos</code></pre>
+    ├── payments           ← a tabela legada (estado atual)
+    ├── es_streams         ← controle: versão atual e cópia de cada pagamento
+    ├── es_events          ← o histórico: todos os eventos
+    ├── es_settings        ← marcador: carga inicial já feita
+    └── es_schema_history  ← versão do schema aplicada (partes: state, event-log)</code></pre>
 <p>Quando um pagamento é alterado, tudo acontece numa <strong>única transação</strong>:</p>
 <ol>
 <li>a linha em <code>payments</code> é atualizada;</li>
@@ -342,11 +350,14 @@ docker compose up -d --build outro-banco-web    # só o exemplo 2</code></pre>
 </ol>
 <p>Ou grava tudo, ou nada. O histórico nunca fica atrasado, e <strong>uma conexão só mostra tudo</strong>.</p>
 <h3>Exemplo 2: histórico em outro banco</h3>
-<pre><code>es-outro-banco-mysql (13308)                 es-outro-banco-eventstore (13309)
-└── banco payments                           └── banco eventstore
-    ├── payments    ← a tabela legada            └── es_events   ← o histórico fica AQUI
-    ├── es_streams  ← controle de versões                ▲
-    └── es_outbox   ← "caixa de saída" ──────────────────┘ (~1 segundo depois)</code></pre>
+<pre><code>es-outro-banco-mysql (13308)                      es-outro-banco-eventstore (13309)
+└── banco payments                                └── banco eventstore
+    ├── payments           ← a tabela legada          ├── es_events          ← o histórico fica AQUI
+    ├── es_streams         ← controle de versões      └── es_schema_history  ← versão do schema (parte: event-log)
+    ├── es_outbox          ← "caixa de saída" ──────────────▲ (~1 segundo depois)
+    ├── es_settings        ← marcador: carga inicial já feita
+    └── es_schema_history  ← versão do schema (partes: state, outbox)</code></pre>
+<p><strong>Por que o banco principal tem tabelas <code>es_*</code> mesmo com o histórico em outro banco?</strong> Porque <code>es_streams</code> e <code>es_outbox</code> são gravadas <strong>na mesma transação</strong> do <code>INSERT</code>/<code>UPDATE</code>/<code>DELETE</code> em <code>payments</code>. Se o evento fosse direto para o outro servidor, não haveria uma transação única: uma falha no meio deixaria a tabela alterada sem histórico. Note que <strong>não existe <code>es_events</code> no banco principal</strong> e que o <code>eventstore</code> só tem o histórico.</p>
 <p>Quando um pagamento é alterado:</p>
 <ol>
 <li><strong>Na transação do banco principal:</strong> atualiza <code>payments</code>, atualiza <code>es_streams</code> e coloca o evento em <code>es_outbox</code>. Não existe transação entre dois servidores, por isso o evento fica primeiro nessa caixa de saída.</li>
