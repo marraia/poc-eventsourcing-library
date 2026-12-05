@@ -1,27 +1,32 @@
-using Payments.Application.Abstractions;
+using System.Text.Json;
+using Marraia.EventSourcing.History;
+using Payments.Application.Payments.History;
 
 namespace Payments.Application.Payments.Queries;
 
-/// <summary>Evento exatamente como está no event store. <c>Data</c> é <c>object</c> para serializar o tipo concreto.</summary>
+public sealed record RawEventMetadata(DateTimeOffset OccurredAt, string PerformedBy, string CorrelationId, string Source);
+
+/// <summary>Evento exatamente como está gravado em es_events (payload e cópia da linha).</summary>
 public sealed record RawEventResponse(
     Guid EventId,
     Guid StreamId,
     int Version,
     string EventType,
-    object Data,
-    EventMetadata Metadata);
+    JsonElement Data,
+    RawEventMetadata Metadata,
+    IReadOnlyDictionary<string, string?>? RowImage);
 
-/// <summary>Visão "por baixo do capô": os eventos crus de um stream, para estudo e depuração.</summary>
-public sealed class GetPaymentEventsHandler(IEventStore eventStore)
+/// <summary>Visão "por baixo do capô": os eventos crus de um pagamento, para estudo e depuração.</summary>
+public sealed class GetPaymentEventsHandler(IEventHistory<PaymentState, Guid> histories)
 {
     public async Task<IReadOnlyList<RawEventResponse>> HandleAsync(Guid paymentId, CancellationToken cancellationToken)
     {
-        var events = await eventStore.ReadStreamAsync(paymentId, cancellationToken);
-        if (events.Count == 0)
-            throw new NotFoundException($"Pagamento {paymentId} não encontrado.");
-
-        return events
-            .Select(e => new RawEventResponse(e.EventId, e.StreamId, e.Version, e.EventType, e.Data, e.Metadata))
+        var history = await PaymentHistoryMapping.LoadAsync(histories, paymentId, cancellationToken);
+        return history.Events
+            .Select(e => new RawEventResponse(e.EventId, paymentId, (int)e.Version, e.EventType,
+                JsonDocument.Parse(e.RawData).RootElement.Clone(),
+                new RawEventMetadata(e.Metadata.OccurredAt, e.Metadata.PerformedBy, e.Metadata.CorrelationId, e.Metadata.Source),
+                e.RowImage))
             .ToList();
     }
 }

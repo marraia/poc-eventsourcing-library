@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\lib\marraia-eventsourcing\src\Marraia.EventSourcing.Abstractions\Marraia.EventSourcing.Abstractions.csproj" />
+  </ItemGroup>
+
 </Project>

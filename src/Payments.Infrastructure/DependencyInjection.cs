@@ -1,7 +1,13 @@
+using Marraia.EventSourcing.DependencyInjection;
+using Marraia.EventSourcing.MarraiaMySql;
+using Marraia.EventSourcing.Relational;
+using Marraia.EventSourcing.Relational.Schema;
+using Marraia.MySql.Configurations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Payments.Application.Abstractions;
-using Payments.Infrastructure.EventStore;
+using Payments.Application.Payments;
+using Payments.Domain.Payments.Events;
 using Payments.Infrastructure.Legacy;
 using Payments.Infrastructure.MySql;
 using Payments.Infrastructure.Payments;
@@ -10,30 +16,46 @@ namespace Payments.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    /// <param name="configureEventSourcing">Ajustes da camada de entrada (ex.: autor do evento a partir da requisição HTTP).</param>
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration,
+        Action<EventSourcingBuilder>? configureEventSourcing = null)
     {
         DapperSetup.Configure();
+        var connectionString = configuration.GetConnectionString("Payments")
+            ?? throw new InvalidOperationException("ConnectionStrings:Payments não configurada.");
+        var legacy = configuration.GetSection("LegacyCapture");
 
-        services.Configure<MySqlOptions>(configuration.GetSection(MySqlOptions.SectionName));
-        services.Configure<LegacyCaptureOptions>(configuration.GetSection(LegacyCaptureOptions.SectionName));
-
-        services.AddSingleton(TimeProvider.System);
-        services.AddSingleton<MySqlConnectionFactory>();
-
-        // Event store + estado atual (tabela payments), gravados na mesma transação.
-        services.AddSingleton<IEventStore, MySqlEventStore>();
-        services.AddSingleton<IPaymentQueries, MySqlPaymentQueries>();
-        services.AddScoped<IPaymentRepository, MySqlPaymentRepository>();
-
-        // Captura do que o legado grava direto em payments. Ponto de troca: CDC/Datastream.
-        services.AddSingleton<LegacySynchronizer>();
-        services.AddSingleton<ILegacyChangeCapture, ReconciliationChangeCapture>();
-        services.AddSingleton<IBaselineImporter, BaselineImporter>();
+        // 1. Acesso a dados como nos sistemas existentes: Marraia.MySql (Dapper + Unit of Work).
+        services.AddMySql(connectionString);
+        services.AddScoped<IUnitOfWork, MarraiaUnitOfWork>();
+        services.AddScoped<IPaymentsTable, PaymentsTable>();
         services.AddSingleton<LegacyProcessSimulator>(); // só para demonstração
 
-        // Ordem importa: o schema é criado antes do worker começar.
-        services.AddHostedService<EventStoreSchemaInitializer>();
-        services.AddHostedService<LegacyCaptureWorker>();
+        // 2. Histórico de eventos da tabela payments (Marraia.EventSourcing, modo Histórico de eventos).
+        services.AddEventSourcing(es =>
+        {
+            es.UseMarraiaMySql()                                            // mesma conexão e transação do IUnitOfWork
+              .AddEventTypesFromAssemblyContaining<PaymentRegistered>()
+              .ConfigureRelational(o => o.SchemaMode = SchemaMode.Auto)     // produção: Validate + script na GMUD
+              .AddEventJournal<PaymentState, Guid>("payment", j =>
+              {
+                  j.Table("payments", t => t
+                          .Key(x => x.PaymentId, "payment_id")
+                          .Column(x => x.CustomerId, "customer_id")
+                          .Column(x => x.Amount, "amount")
+                          .Column(x => x.Currency, "currency")
+                          .Column(x => x.PaymentDate, "payment_date")
+                          .Column(x => x.Method, "method")
+                          .Column(x => x.Description, "description"))
+                   .PartitionBy(x => x.CustomerId);   // auditoria e excluídos por cliente
+
+                  if (legacy.GetValue("Enabled", true))
+                      j.DetectExternalChanges(TimeSpan.FromSeconds(legacy.GetValue("IntervalSeconds", 10)));
+                  if (legacy.GetValue("AutoImportBaseline", true))
+                      j.ImportBaselineOnStartup();
+              });
+            configureEventSourcing?.Invoke(es);
+        });
 
         return services;
     }

@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Como a POC usa a Marraia.EventSourcing</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --surface: #ffffff; --surface-2: #f3f1ec; --text: #1f2328; --muted: #5d636b;
+    --border: #e2ded6; --accent: #2f5bd3; --accent-soft: #e8eefc;
+    --ok: #1f7a4d; --ok-soft: #e3f4ea; --warn: #9a6200; --warn-soft: #fbf0d9;
+    --bad: #b3261e; --bad-soft: #fbe4e2; --info: #6b3fb5; --info-soft: #efe8fa;
+    --code-bg: #f5f3ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15171a; --surface: #1d2024; --surface-2: #24282d; --text: #e6e6e3; --muted: #a0a6ad;
+      --border: #33383e; --accent: #8aa8ff; --accent-soft: #1f2a45;
+      --ok: #6fd3a0; --ok-soft: #173326; --warn: #f0c068; --warn-soft: #3a2e14;
+      --bad: #ff8f86; --bad-soft: #3d1c1a; --info: #c3a6ff; --info-soft: #2c2240;
+      --code-bg: #1a1c20;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); max-width: 1180px; margin: 0 auto; }
+  nav {
+    position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+    padding: 32px 16px 32px 24px; border-right: 1px solid var(--border); font-size: 14px;
+  }
+  nav .brand { font-weight: 700; margin-bottom: 16px; font-size: 15px; }
+  nav ol { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+  nav li { counter-increment: s; }
+  nav a { display: block; padding: 5px 8px; border-radius: 6px; color: var(--muted); text-decoration: none; }
+  nav a::before { content: counter(s) ". "; opacity: .6; }
+  nav a:hover { background: var(--surface-2); color: var(--text); }
+  main { padding: 40px 48px 80px; min-width: 0; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+    main { padding: 24px 20px 60px; }
+  }
+  h1 { font-size: 34px; line-height: 1.2; margin: 0 0 12px; letter-spacing: -.02em; }
+  h2 { font-size: 24px; margin: 56px 0 14px; padding-top: 8px; letter-spacing: -.01em; scroll-margin-top: 16px; }
+  h3 { font-size: 18px; margin: 28px 0 8px; }
+  p { margin: 10px 0; }
+  .lead { font-size: 18px; color: var(--muted); max-width: 760px; }
+  a { color: var(--accent); }
+  code { font: 13.5px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; background: var(--code-bg);
+         padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); }
+  pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+        overflow-x: auto; margin: 12px 0; }
+  pre code { background: none; border: 0; padding: 0; font-size: 13px; }
+  .c { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14.5px; background: var(--surface);
+          border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--surface-2); font-weight: 600; font-size: 13.5px; }
+  tr:last-child td { border-bottom: 0; }
+  .callout { border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 12px 16px;
+             border-radius: 0 10px 10px 0; margin: 16px 0; }
+  .callout.warn { border-color: var(--warn); background: var(--warn-soft); }
+  .callout strong:first-child { display: block; margin-bottom: 2px; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
+         white-space: nowrap; }
+  .t-reg { background: var(--ok-soft); color: var(--ok); }
+  .t-amd { background: var(--warn-soft); color: var(--warn); }
+  .t-del { background: var(--bad-soft); color: var(--bad); }
+  .t-res { background: var(--info-soft); color: var(--info); }
+
+  /* CRUD vs ES */
+  .versus { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 18px 0; }
+  @media (max-width: 720px) { .versus { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .card h4 { margin: 0 0 10px; font-size: 15px; }
+  .row { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px dashed var(--border);
+         font-size: 14px; }
+  .row:last-child { border-bottom: 0; }
+  .row .k { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: var(--muted); min-width: 62px; }
+  .gone { text-decoration: line-through; color: var(--muted); }
+  .verdict { margin-top: 10px; font-size: 13.5px; font-weight: 600; }
+  .verdict.bad { color: var(--bad); } .verdict.ok { color: var(--ok); }
+
+  /* Timeline */
+  .timeline { position: relative; margin: 20px 0 8px; padding-left: 28px; }
+  .timeline::before { content: ""; position: absolute; left: 9px; top: 6px; bottom: 6px; width: 2px; background: var(--border); }
+  .ev { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+        padding: 12px 16px; margin-bottom: 14px; }
+  .ev::before { content: ""; position: absolute; left: -25px; top: 16px; width: 12px; height: 12px; border-radius: 50%;
+                background: var(--surface); border: 3px solid var(--accent); }
+  .ev.reg::before { border-color: var(--ok); } .ev.amd::before { border-color: var(--warn); }
+  .ev.del::before { border-color: var(--bad); }
+  .ev-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 14px; }
+  .ev-head .v { font-weight: 700; }
+  .ev-head .meta { color: var(--muted); font-size: 13px; }
+  .ev-reason { font-size: 13.5px; margin-top: 6px; color: var(--muted); }
+  .ev-reason b { color: var(--text); font-weight: 600; }
+  .state { margin-top: 8px; font-size: 13.5px; }
+  .changes { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .chg { font: 12.5px/1.4 ui-monospace, Consolas, monospace; background: var(--surface-2); border: 1px solid var(--border);
+         border-radius: 6px; padding: 3px 8px; }
+  .chg .from { color: var(--bad); } .chg .to { color: var(--ok); font-weight: 600; }
+
+  /* Steps */
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+  @media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }
+  .step { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .step .n { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+             background: var(--accent); color: var(--bg); font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+  .step h4 { margin: 2px 0 4px; font-size: 15px; }
+  .step p { margin: 0; font-size: 14px; color: var(--muted); }
+
+  /* Flow */
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; font-size: 14px; }
+  .flow .box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; }
+  .flow .box small { display: block; color: var(--muted); font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+  .flow .arrow { color: var(--muted); }
+  .flow .box.store { border-color: var(--accent); background: var(--accent-soft); }
+
+  .qa td:first-child { font-weight: 600; }
+
+  /* MySQL + MongoDB */
+  .db { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 6px; white-space: nowrap; }
+  .db-mysql { background: #e6f0f7; color: #00618a; }
+  .db-mongo { background: #e3f4ea; color: #1f7a4d; }
+  @media (prefers-color-scheme: dark) { .db-mysql { background: #12303f; color: #7cc7ea; } .db-mongo { background: #173326; color: #6fd3a0; } }
+  .arch { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 16px 0 8px; }
+  .arch-node { flex: 1 1 120px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+               font-weight: 600; font-size: 14px; display: grid; align-content: center; text-align: center; }
+  .arch-node small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .arch-node.mongo { border: 2px solid #1f7a4d; background: var(--ok-soft); }
+  .arch-node.mysql { border: 2px solid #00618a; background: #e6f0f7; }
+  @media (prefers-color-scheme: dark) { .arch-node.mongo { border-color: #6fd3a0; } .arch-node.mysql { border-color: #7cc7ea; background: #12303f; } }
+  .arch-arrow { display: grid; place-items: center; color: var(--muted); font-size: 18px; }
+  .arch-reads { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 14px; color: var(--muted); margin-bottom: 12px; }
+  .callout.bad { border-color: var(--bad); background: var(--bad-soft); }
+  footer { margin-top: 64px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--border); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <div class="brand">POC · Marraia.EventSourcing</div>
+  <ol>
+    <li><a href="#s1">1. O ponto de partida</a></li>
+    <li><a href="#s2">2. O que muda no sistema</a></li>
+    <li><a href="#s3">3. Registro (Program / DependencyInjection)</a></li>
+    <li><a href="#s4">4. Os eventos</a></li>
+    <li><a href="#s5">5. Os comandos</a></li>
+    <li><a href="#s6">6. As consultas</a></li>
+    <li><a href="#s7">7. O que o legado faz direto no banco</a></li>
+    <li><a href="#s8">8. O que fica no banco</a></li>
+    <li><a href="#s9">9. Como experimentar</a></li>
+  </ol>
+</nav>
+<main>
+  <h1>Como esta POC usa a <code>Marraia.EventSourcing</code></h1>
+<p>Este documento mostra, com o código real da POC, como um sistema que <strong>já tem uma tabela</strong> passa a ter histórico completo usando a biblioteca no modo <strong>Histórico de eventos</strong>, estilo B. É o mesmo caminho para qualquer outra tabela, de qualquer domínio.</p>
+<h2 id="s1">1. O ponto de partida</h2>
+<p>O sistema já existe e funciona assim:</p>
+<ul>
+<li>a tabela <code>payments</code> guarda o estado atual, <strong>sem coluna de versão</strong> e com <strong>DELETE físico</strong>;</li>
+<li>vários processos leem e gravam nessa tabela, inclusive <strong>direto no banco</strong> (o "legado");</li>
+<li>o acesso a dados usa <strong>Dapper + <code>Marraia.MySql</code></strong>, com <code>IUnitOfWork</code> para as transações.</li>
+</ul>
+<p>O que se quer: saber <strong>tudo</strong> o que aconteceu com cada pagamento (quem, quando, o quê, por quê), comparar versões, ver e restaurar excluídos, <strong>sem mudar a tabela e sem mudar o acesso a dados</strong>.</p>
+<h2 id="s2">2. O que muda no sistema</h2>
+<table>
+<tr><th>Antes</th><th>Depois</th></tr>
+<tr><td>Handler grava a tabela com o repositório Dapper</td><td>Igual, <strong>mais uma linha</strong>: <code>journal.RecordAsync(id, evento)</code> na mesma transação</td></tr>
+<tr><td>Exclusão faz <code>DELETE</code></td><td>Igual, com <code>RecordAsync</code> <strong>antes</strong> do <code>DELETE</code></td></tr>
+<tr><td>Não há histórico</td><td>Histórico, diff, viagem no tempo, auditoria e excluídos vêm do <code>IEventHistory</code></td></tr>
+<tr><td>Mudanças diretas no banco passam despercebidas</td><td>A biblioteca detecta e registra como "fora do sistema"</td></tr>
+<tr><td>—</td><td>Tabelas novas <code>es_*</code> no mesmo banco (criadas por script, sem tocar em <code>payments</code>)</td></tr>
+</table>
+<p><strong>A tabela <code>payments</code> não muda nem uma coluna.</strong></p>
+<h2 id="s3">3. Registro (Program / DependencyInjection)</h2>
+<pre><code>// 1. Acesso a dados como sempre
+services.AddMySql(connectionString);                 // Marraia.MySql
+
+// 2. Histórico de eventos da tabela payments
+services.AddEventSourcing(es =&gt; es
+    .UseMarraiaMySql()                               // usa a conexão e a transação do IUnitOfWork
+    .UseAspNetCoreContext(o =&gt; o.PerformedByHeader = "X-User-Id")   // autor de cada evento
+    .AddEventTypesFromAssemblyContaining&lt;PaymentRegistered&gt;()
+    .ConfigureRelational(o =&gt; o.SchemaMode = SchemaMode.Auto)        // produção: Validate + script na GMUD
+    .AddEventJournal&lt;PaymentState, Guid&gt;("payment", j =&gt; j
+        .Table("payments", t =&gt; t
+            .Key(x =&gt; x.PaymentId, "payment_id")
+            .Column(x =&gt; x.CustomerId, "customer_id")
+            .Column(x =&gt; x.Amount, "amount")
+            .Column(x =&gt; x.Currency, "currency")
+            .Column(x =&gt; x.PaymentDate, "payment_date")
+            .Column(x =&gt; x.Method, "method")
+            .Column(x =&gt; x.Description, "description"))
+        .PartitionBy(x =&gt; x.CustomerId)               // auditoria e excluídos por cliente
+        .DetectExternalChanges(TimeSpan.FromSeconds(10))
+        .ImportBaselineOnStartup()));</code></pre>
+<ul>
+<li><code>PaymentState</code> é um <code>record</code> com as colunas que importam para o histórico. Colunas fora dele (como <code>cost_center</code>) não aparecem no diff, mas <strong>são guardadas</strong> na cópia da linha e voltam na restauração.</li>
+<li><code>PartitionBy</code> diz como agrupar para consultas como "tudo do cliente X".</li>
+<li>Na subida, a biblioteca valida que a tabela e as colunas mapeadas existem, cria ou valida as tabelas <code>es_*</code> e faz a carga inicial das linhas que ainda não têm histórico.</li>
+</ul>
+<h2 id="s4">4. Os eventos</h2>
+<pre><code>[EventType("payment-registered", Kind = ChangeKind.Created)]
+public sealed record PaymentRegistered : IDomainEvent;
+
+[EventType("payment-amended", Kind = ChangeKind.Amended)]
+public sealed record PaymentAmended(string? Reason) : IDomainEvent, IHasReason;
+
+[EventType("payment-deleted", Kind = ChangeKind.Deleted)]
+public sealed record PaymentDeleted(string Reason) : IDomainEvent, IHasReason;
+
+[EventType("payment-restored", Kind = ChangeKind.Restored)]
+public sealed record PaymentRestored(string? Reason) : IDomainEvent, IHasReason;</code></pre>
+<ul>
+<li>O nome em <code>[EventType]</code> é o que fica gravado: estável, nunca muda (renomear a classe não quebra nada).</li>
+<li>O evento <strong>não repete os dados do pagamento</strong>: a biblioteca lê a linha na mesma transação e guarda o estado depois da mudança. O evento carrega a <strong>intenção</strong> (o que aconteceu e por quê).</li>
+<li><code>Kind</code> diz como o evento aparece no histórico. <code>IHasReason</code> faz o motivo aparecer na auditoria.</li>
+</ul>
+<h2 id="s5">5. Os comandos</h2>
+<h3>Incluir</h3>
+<pre><code>using var transaction = unitOfWork.Begin();
+await payments.InsertAsync(payment, ct);                                  // INSERT, como hoje
+var version = await journal.RecordAsync(payment.PaymentId, new PaymentRegistered(), cancellationToken: ct);
+transaction.Commit();</code></pre>
+<h3>Alterar</h3>
+<pre><code>var version = await journal.SyncAsync(id, ct);       // 1. registra antes o que o legado mudou (transação própria)
+
+using var transaction = unitOfWork.Begin();
+var current = await payments.GetAsync(id, ct) ?? throw new NotFoundException(...);
+if (expectedVersion is { } v &amp;&amp; v != version)        // 2. quem via versão antiga recebe 409
+    throw new ConcurrencyException("payment", id.ToString(), v, version ?? 0);
+PaymentRules.EnsureChanged(current.Details, requested);                  // 3. regra de negócio do sistema
+await payments.UpdateAsync(id, requested, ct);                           //    UPDATE, como hoje
+await journal.RecordAsync(id, new PaymentAmended(reason), version, ct);  //    evento na mesma transação
+transaction.Commit();</code></pre>
+<h3>Excluir (DELETE físico)</h3>
+<pre><code>var version = await journal.SyncAsync(id, ct);
+using var transaction = unitOfWork.Begin();
+// ... validações ...
+await journal.RecordAsync(id, new PaymentDeleted(reason), version, ct);  // ANTES do DELETE: guarda a cópia da linha
+await payments.DeleteAsync(id, ct);                                      // DELETE, como hoje
+transaction.Commit();</code></pre>
+<p>Se o <code>DELETE</code> vier antes do <code>RecordAsync</code>, a biblioteca recusa (<code>EventSourcingUsageException</code>): sem a linha, não há como guardar a cópia para restaurar depois.</p>
+<h3>Restaurar</h3>
+<pre><code>var version = await journal.SyncAsync(id, ct);
+using var transaction = unitOfWork.Begin();
+await journal.RestoreRowAsync(id, new PaymentRestored(reason), version, ct);   // recria a linha a partir da cópia
+transaction.Commit();</code></pre>
+<p>A linha volta <strong>idêntica</strong>, inclusive colunas que o histórico não mostra (<code>cost_center</code>).</p>
+<h3>As três regras para não perder histórico</h3>
+<ol>
+<li><strong><code>RecordAsync</code> dentro da transação, antes do <code>Commit</code>.</strong> Sem transação aberta, a biblioteca recusa.</li>
+<li><strong>Na exclusão, <code>RecordAsync</code> antes do <code>DELETE</code>.</strong></li>
+<li><strong><code>SyncAsync</code> antes de abrir a transação</strong>, para registrar o que o legado mudou mesmo se o comando falhar.</li>
+</ol>
+<h2 id="s6">6. As consultas</h2>
+<table>
+<tr><th>Pergunta</th><th>Fonte</th><th>Código</th></tr>
+<tr><td>Qual o estado atual?</td><td>tabela <code>payments</code> (sempre atualizada)</td><td>repositório Dapper, como hoje</td></tr>
+<tr><td>Qual a versão atual?</td><td>biblioteca</td><td><code>journal.GetVersionsAsync(ids)</code></td></tr>
+<tr><td>O que aconteceu com este pagamento?</td><td>biblioteca</td><td><code>history.GetAsync(id)</code> → <code>Entries</code> (quem, quando, motivo, de → para)</td></tr>
+<tr><td>Como estava na versão N?</td><td>biblioteca</td><td><code>history.GetAsync(id)</code> → <code>AtVersion(n)</code></td></tr>
+<tr><td>O que mudou entre as versões A e B?</td><td>biblioteca</td><td><code>history.GetAsync(id)</code> → <code>Diff(a, b)</code></td></tr>
+<tr><td>Tudo o que o cliente fez</td><td>biblioteca</td><td><code>history.GetByPartitionAsync(customerId)</code></td></tr>
+<tr><td>Quais pagamentos foram excluídos?</td><td>biblioteca</td><td><code>history.GetDeletedAsync(customerId)</code></td></tr>
+</table>
+<p>A POC converte o <code>EntityHistory&lt;PaymentState&gt;</code> da biblioteca para os contratos que a API já tinha (<code>PaymentHistoryMapping</code>), por isso <strong>o frontend não precisou mudar</strong>.</p>
+<h2 id="s7">7. O que o legado faz direto no banco</h2>
+<table>
+<tr><th>O legado faz</th><th>A biblioteca registra</th><th>Quando</th></tr>
+<tr><td><code>UPDATE payments ...</code></td><td><code>es-row-changed-externally</code></td><td>na próxima reconciliação (10s) ou no próximo comando sobre a linha (<code>SyncAsync</code>)</td></tr>
+<tr><td><code>INSERT INTO payments ...</code></td><td><code>es-row-registered-externally</code></td><td>na próxima reconciliação</td></tr>
+<tr><td><code>DELETE FROM payments ...</code></td><td><code>es-row-deleted-externally</code></td><td>na próxima reconciliação</td></tr>
+</table>
+<p>Esses eventos aparecem com origem <code>legacy</code> e autor <code>legacy-system</code>. Limitações (da reconciliação, não do desenho): duas mudanças do legado no mesmo intervalo viram uma só; a hora é a da detecção; não há autor real nem motivo. Em produção no Cloud SQL, a captura pode trocar para Google Datastream sem mudar os eventos.</p>
+<h2 id="s8">8. O que fica no banco</h2>
+<table>
+<tr><th>Tabela</th><th>De quem</th><th>Para quê</th></tr>
+<tr><td><code>payments</code></td><td>do sistema (intocada)</td><td>estado atual</td></tr>
+<tr><td><code>es_events</code></td><td>da biblioteca</td><td>os eventos: intenção, metadados e cópia da linha (append-only)</td></tr>
+<tr><td><code>es_streams</code></td><td>da biblioteca</td><td>versão atual e impressão digital de cada linha (concorrência e detecção do legado)</td></tr>
+<tr><td><code>es_settings</code>, <code>es_schema_history</code></td><td>da biblioteca</td><td>marcadores (carga inicial) e versão do schema</td></tr>
+<tr><td><code>es_outbox</code>, <code>es_checkpoints</code>, <code>es_subject_keys</code></td><td>da biblioteca</td><td>reservadas para outbox, projeções e LGPD (fases seguintes)</td></tr>
+</table>
+<p>Em produção, o schema vai por GMUD: <code>SchemaMode.Validate</code> na aplicação e o script de <code>MySqlEventStoreSchema.GenerateScript()</code> anexado à mudança.</p>
+<h2 id="s9">9. Como experimentar</h2>
+<pre><code>git clone --recurse-submodules https://github.com/marraia/poc-eventsourcing-library.git
+cd poc-eventsourcing-library
+docker compose up -d --build</code></pre>
+<p>Abra http://localhost:5174 e:</p>
+<ol>
+<li>veja os 4 pagamentos antigos com a etiqueta <strong>importado</strong> (carga inicial);</li>
+<li>inclua e altere um pagamento, trocando o usuário em <strong>Agindo como</strong>;</li>
+<li>use <strong>Simular processo legado</strong> para mudar o valor direto no banco e veja a mudança entrar no histórico como <strong>fora do sistema</strong>;</li>
+<li>exclua (a linha some da tabela) e restaure (a linha volta igual);</li>
+<li>abra as abas <strong>Histórico</strong>, <strong>Viagem no tempo</strong>, <strong>Comparar versões</strong> e <strong>Eventos brutos</strong>;</li>
+<li>abra a <strong>Auditoria do cliente</strong>.</li>
+</ol>
+<p>Para olhar o banco: <code>localhost:13307</code>, banco <code>payments</code>, usuário <code>payments</code>, senha <code>payments</code>.</p>
+  <footer>Versão Markdown: <code>usando-a-biblioteca.md</code></footer>
+</main>
+</div>
+</body>
+</html>

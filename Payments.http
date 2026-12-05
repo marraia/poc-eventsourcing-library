@@ -1,4 +1,4 @@
-@api = http://localhost:5097
+@api = http://localhost:5098
 # Cliente com os pagamentos da carga inicial (docker/mysql/init)
 @customerId = 22222222-2222-2222-2222-222222222222
 # Cole aqui o paymentId retornado no primeiro POST

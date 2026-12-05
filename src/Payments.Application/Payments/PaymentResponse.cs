@@ -13,10 +13,8 @@ public sealed record PaymentResponse(
     string? Description,
     bool IsDeleted)
 {
-    public static PaymentResponse From(PaymentSnapshot s) => new(
-        s.PaymentId, s.CustomerId, s.Version,
-        s.Details.Amount, s.Details.Currency, s.Details.PaymentDate, s.Details.Method, s.Details.Description,
-        s.IsDeleted);
+    public static PaymentResponse From(PaymentState s, long version, bool isDeleted) => new(
+        s.PaymentId, s.CustomerId, (int)version, s.Amount, s.Currency, s.PaymentDate, s.Method, s.Description, isDeleted);
 }
 
 public sealed record PaymentCommandResult(Guid PaymentId, int Version);

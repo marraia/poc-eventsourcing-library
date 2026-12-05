@@ -15,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Payments.Application\Payments.Application.csproj" />
     <ProjectReference Include="..\Payments.Infrastructure\Payments.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\lib\marraia-eventsourcing\src\Marraia.EventSourcing.AspNetCore\Marraia.EventSourcing.AspNetCore.csproj" />
   </ItemGroup>
 
 </Project>

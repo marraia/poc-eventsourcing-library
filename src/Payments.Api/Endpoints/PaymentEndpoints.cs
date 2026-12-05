@@ -1,4 +1,4 @@
-using Payments.Application.Abstractions;
+using Marraia.EventSourcing.Journal;
 using Payments.Application.Payments.Commands;
 using Payments.Application.Payments.History;
 using Payments.Application.Payments.Queries;
@@ -33,7 +33,7 @@ public static class PaymentEndpoints
         customer.MapGet("/payments", async (
                 Guid customerId, bool? includeDeleted, GetCustomerPaymentsHandler handler, CancellationToken ct) =>
                 Results.Ok(await handler.HandleAsync(customerId, includeDeleted ?? false, ct)))
-            .WithSummary("Lista os pagamentos atuais do cliente, lidos da tabela payments (excluídos, do event store, só com includeDeleted=true)");
+            .WithSummary("Lista os pagamentos atuais do cliente, lidos da tabela payments (excluídos, do histórico, só com includeDeleted=true)");
 
         customer.MapGet("/payments/deleted", async (
                 Guid customerId, GetDeletedPaymentsHandler handler, CancellationToken ct) =>
@@ -59,20 +59,20 @@ public static class PaymentEndpoints
                 Results.Ok(await handler.HandleAsync(new AmendPaymentCommand(
                     paymentId, body.ExpectedVersion, body.Amount, body.Currency, body.PaymentDate,
                     body.Method, body.Description, body.Reason), ct)))
-            .WithSummary("Altera um pagamento (gera o evento PaymentAmended)");
+            .WithSummary("Altera o pagamento na tabela e registra o evento payment-amended na mesma transação");
 
         // Exclusão é um comando com dados (motivo), por isso POST em vez de DELETE com body.
         payment.MapPost("/delete", async (
                 Guid paymentId, DeletePaymentRequest body, DeletePaymentHandler handler, CancellationToken ct) =>
                 Results.Ok(await handler.HandleAsync(
                     new DeletePaymentCommand(paymentId, body.ExpectedVersion, body.Reason), ct)))
-            .WithSummary("Exclui (logicamente) um pagamento; o histórico é preservado");
+            .WithSummary("Exclui o pagamento (DELETE físico na tabela); o histórico e a cópia da linha ficam no event store");
 
         payment.MapPost("/restore", async (
                 Guid paymentId, RestorePaymentRequest body, RestorePaymentHandler handler, CancellationToken ct) =>
                 Results.Ok(await handler.HandleAsync(
                     new RestorePaymentCommand(paymentId, body.ExpectedVersion, body.Reason), ct)))
-            .WithSummary("Restaura um pagamento excluído");
+            .WithSummary("Restaura um pagamento excluído, recriando a linha a partir do histórico");
 
         payment.MapGet("/history", async (
                 Guid paymentId, GetPaymentHistoryHandler handler, CancellationToken ct) =>
@@ -92,12 +92,13 @@ public static class PaymentEndpoints
 
     private static void MapLegacyRoutes(RouteGroupBuilder legacy)
     {
-        legacy.MapPost("/import-baseline", async (IBaselineImporter importer, CancellationToken ct) =>
-                Results.Ok(await importer.ImportAsync(ct)))
-            .WithSummary("Carga inicial: cria o histórico (PaymentImported) das linhas de payments que ainda não têm");
+        // Um IExternalChangeCapture por tabela mapeada com AddEventJournal; aqui só existe "payment".
+        legacy.MapPost("/import-baseline", async (IEnumerable<IExternalChangeCapture> captures, CancellationToken ct) =>
+                Results.Ok(await captures.Single(c => c.StreamType == "payment").ImportBaselineAsync(ct)))
+            .WithSummary("Carga inicial: cria o histórico (es-row-imported) das linhas de payments que ainda não têm");
 
-        legacy.MapPost("/reconcile", async (ILegacyChangeCapture capture, CancellationToken ct) =>
-                Results.Ok(await capture.CaptureAsync(ct)))
+        legacy.MapPost("/reconcile", async (IEnumerable<IExternalChangeCapture> captures, CancellationToken ct) =>
+                Results.Ok(await captures.Single(c => c.StreamType == "payment").ReconcileAsync(ct)))
             .WithSummary("Executa agora a reconciliação: registra no histórico o que foi alterado direto na tabela payments");
     }
 

@@ -1,3 +1,4 @@
+using Marraia.EventSourcing;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Payments.Application.Abstractions;
@@ -13,7 +14,7 @@ internal sealed class ExceptionToProblemDetailsHandler(IProblemDetailsService pr
         (int status, string title)? mapped = exception switch
         {
             DomainException => (StatusCodes.Status422UnprocessableEntity, "Regra de negócio violada"),
-            NotFoundException => (StatusCodes.Status404NotFound, "Recurso não encontrado"),
+            NotFoundException or StreamNotFoundException => (StatusCodes.Status404NotFound, "Recurso não encontrado"),
             ConcurrencyException => (StatusCodes.Status409Conflict, "Conflito de concorrência"),
             BadHttpRequestException => (StatusCodes.Status400BadRequest, "Requisição inválida"),
             _ => null

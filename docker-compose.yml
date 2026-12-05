@@ -1,13 +1,14 @@
 # Sobe tudo: docker compose up -d --build
-#   Frontend  http://localhost:5173
-#   API       http://localhost:5097/scalar
-#   MySQL     localhost:13306  (usuário payments / senha payments, banco payments)
-name: poc-eventsourcing
+#   Frontend  http://localhost:5174
+#   API       http://localhost:5098/scalar
+#   MySQL     localhost:13307  (usuário payments / senha payments, banco payments)
+# Portas e nomes diferentes da POC original (poc-eventsourcing), para as duas poderem rodar juntas.
+name: poc-eventsourcing-library
 
 services:
   mysql:
     image: mysql:8.4
-    container_name: payments-mysql
+    container_name: eslib-mysql
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: payments
@@ -15,9 +16,9 @@ services:
       MYSQL_PASSWORD: payments
       TZ: UTC
     ports:
-      - "13306:3306"
+      - "13307:3306"
     volumes:
-      - payments-mysql-data:/var/lib/mysql
+      - eslib-mysql-data:/var/lib/mysql
       # Cria a tabela "payments" simulando a tabela legada (só na primeira subida do volume).
       - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
@@ -32,12 +33,13 @@ services:
     build:
       context: .
       dockerfile: src/Payments.Api/Dockerfile
-    container_name: payments-api
+    container_name: eslib-api
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      MySql__ConnectionString: Server=mysql;Port=3306;Database=payments;User ID=payments;Password=payments;GuidFormat=Char36
+      # Marraia.MySql usa o driver MySql.Data (mesma string de conexão das aplicações existentes).
+      ConnectionStrings__Payments: Server=mysql;Port=3306;Database=payments;User ID=payments;Password=payments;SslMode=Disabled;AllowPublicKeyRetrieval=True
     ports:
-      - "5097:8080"
+      - "5098:8080"
     depends_on:
       mysql:
         condition: service_healthy
@@ -47,12 +49,12 @@ services:
     build:
       context: .
       dockerfile: src/Payments.Web/Dockerfile
-    container_name: payments-web
+    container_name: eslib-web
     ports:
-      - "5173:80"
+      - "5174:80"
     depends_on:
       - api
     restart: unless-stopped
 
 volumes:
-  payments-mysql-data:
+  eslib-mysql-data:

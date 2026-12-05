@@ -104,6 +104,8 @@ export interface RawEvent {
   eventType: string
   data: Record<string, unknown>
   metadata: { occurredAt: string; performedBy: string; correlationId: string; source: EventSource }
+  /** Cópia da linha de payments depois da mudança (todas as colunas), guardada pela biblioteca. */
+  rowImage: Record<string, string | null> | null
 }
 
 /** Excluído: a linha foi apagada da tabela payments; o estado vem do event store. */

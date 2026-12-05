@@ -1,5 +1,7 @@
-using Payments.Application.Abstractions;
+using Marraia.EventSourcing;
+using Marraia.EventSourcing.History;
 using Payments.Application.Payments.History;
+using HistoryEntry = Payments.Application.Payments.History.HistoryEntry;
 
 namespace Payments.Application.Payments.Queries;
 
@@ -19,25 +21,18 @@ public sealed record CustomerAuditTrailResponse(
     AuditSummary Summary,
     IReadOnlyList<HistoryEntry> Entries);
 
-/// <summary>
-/// Tudo o que o cliente fez sobre os seus pagamentos, em ordem cronológica, com o diff de cada operação.
-/// </summary>
-public sealed class GetCustomerAuditTrailHandler(IEventStore eventStore)
+/// <summary>Tudo o que aconteceu com os pagamentos do cliente, em ordem cronológica, com o diff de cada operação.</summary>
+public sealed class GetCustomerAuditTrailHandler(IEventHistory<PaymentState, Guid> histories)
 {
     public async Task<CustomerAuditTrailResponse> HandleAsync(
-        Guid customerId,
-        DateTimeOffset? from,
-        DateTimeOffset? to,
-        ChangeType? changeType,
-        CancellationToken cancellationToken)
+        Guid customerId, DateTimeOffset? from, DateTimeOffset? to, ChangeType? changeType, CancellationToken cancellationToken)
     {
-        // Lê o stream inteiro de cada pagamento, mesmo fora do período: o diff de uma
-        // alteração depende do estado anterior, que pode ter sido gravado antes de "from".
-        var events = await eventStore.ReadByCustomerAsync(customerId, cancellationToken);
+        // O histórico inteiro de cada pagamento é lido, mesmo fora do período: o diff de uma alteração
+        // depende do estado anterior, que pode ter sido gravado antes de "from".
+        var all = await histories.GetByPartitionAsync(customerId.ToString(), cancellationToken);
 
-        var entries = events
-            .GroupBy(e => e.StreamId)
-            .SelectMany(stream => PaymentTimeline.From(stream.ToList()).Entries())
+        var entries = all
+            .SelectMany(PaymentHistoryMapping.Entries)
             .Where(e => from is null || e.OccurredAt >= from)
             .Where(e => to is null || e.OccurredAt <= to)
             .Where(e => changeType is null || e.ChangeType == changeType)

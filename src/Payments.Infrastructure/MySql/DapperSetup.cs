@@ -11,7 +11,6 @@ internal static class DapperSetup
     {
         if (Interlocked.Exchange(ref _configured, 1) == 1)
             return;
-
         SqlMapper.AddTypeHandler(new DateOnlyHandler());
     }
 
@@ -22,7 +21,7 @@ internal static class DapperSetup
         {
             DateOnly d => d,
             DateTime dt => DateOnly.FromDateTime(dt),
-            _ => DateOnly.Parse(value.ToString()!)
+            _ => DateOnly.Parse(value.ToString()!, System.Globalization.CultureInfo.InvariantCulture),
         };
 
         public override void SetValue(IDbDataParameter parameter, DateOnly value)

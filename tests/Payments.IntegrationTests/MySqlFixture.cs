@@ -1,23 +1,21 @@
 using Dapper;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using MySqlConnector;
+using Microsoft.Extensions.Hosting;
+using MySql.Data.MySqlClient;
 using Payments.Application;
-using Payments.Application.Abstractions;
 using Payments.Infrastructure;
-using Payments.Infrastructure.MySql;
 using Testcontainers.MySql;
 
 namespace Payments.IntegrationTests;
 
 /// <summary>
-/// Um MySQL 8.4 real (Testcontainers), com a tabela legada payments criada pelo MESMO script do docker-compose
-/// e as tabelas do event store criadas pela aplicação. Exige Docker rodando.
+/// Um MySQL 8.4 real (Testcontainers), com a tabela legada payments criada pelo MESMO script do docker-compose.
+/// As tabelas do event store (es_*) são criadas pela Marraia.EventSourcing no startup. Exige Docker rodando.
 /// </summary>
 public sealed class MySqlFixture : IAsyncLifetime
 {
-    private readonly MySqlContainer _container = new MySqlBuilder()
-        .WithImage("mysql:8.4")
+    private readonly MySqlContainer _container = new MySqlBuilder("mysql:8.4")
         .WithDatabase("payments")
         .WithUsername("payments")
         .WithPassword("payments")
@@ -25,33 +23,33 @@ public sealed class MySqlFixture : IAsyncLifetime
 
     public ServiceProvider Services { get; private set; } = null!;
     public string ConnectionString { get; private set; } = null!;
-    public TestRequestContext User { get; } = new();
 
     public async Task InitializeAsync()
     {
         await _container.StartAsync();
-        ConnectionString = _container.GetConnectionString() + ";GuidFormat=Char36";
+        ConnectionString = _container.GetConnectionString().TrimEnd(';') + ";SslMode=Disabled;AllowPublicKeyRetrieval=True";
 
         await using (var connection = new MySqlConnection(ConnectionString))
-        {
-            await connection.OpenAsync();
             await connection.ExecuteAsync(await File.ReadAllTextAsync(LegacyInitScript()));
-            await EventStoreSchema.EnsureCreatedAsync(connection, CancellationToken.None);
-        }
 
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["MySql:ConnectionString"] = ConnectionString })
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Payments"] = ConnectionString,
+                ["LegacyCapture:Enabled"] = "false",          // os testes chamam a reconciliação quando querem
+                ["LegacyCapture:AutoImportBaseline"] = "true", // carga inicial no startup, como na API
+            })
             .Build();
 
         Services = new ServiceCollection()
             .AddLogging()
             .AddApplication()
             .AddInfrastructure(configuration)
-            .AddSingleton<IRequestContext>(User)
-            .BuildServiceProvider();
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
-        // Carga inicial antes dos testes: a partir daqui, linha nova sem histórico = incluída pelo legado.
-        await Services.GetRequiredService<IBaselineImporter>().ImportAsync(CancellationToken.None);
+        // Startup da biblioteca: cria o schema es_*, valida a tabela mapeada e faz a carga inicial.
+        foreach (var hosted in Services.GetServices<IHostedService>())
+            await hosted.StartAsync(CancellationToken.None);
     }
 
     public async Task DisposeAsync()
@@ -60,7 +58,12 @@ public sealed class MySqlFixture : IAsyncLifetime
         await _container.DisposeAsync();
     }
 
-    public T Get<T>() where T : notnull => Services.CreateScope().ServiceProvider.GetRequiredService<T>();
+    /// <summary>Executa o serviço num escopo próprio, como numa requisição HTTP.</summary>
+    public async Task<TResult> RunAsync<T, TResult>(Func<T, Task<TResult>> action) where T : notnull
+    {
+        await using var scope = Services.CreateAsyncScope();
+        return await action(scope.ServiceProvider.GetRequiredService<T>());
+    }
 
     /// <summary>Executa SQL direto na tabela, como faria um processo legado.</summary>
     public async Task<int> LegacySqlAsync(string sql, object? args = null)
@@ -83,12 +86,6 @@ public sealed class MySqlFixture : IAsyncLifetime
         return Path.Combine(dir?.FullName ?? throw new InvalidOperationException("Raiz do repositório não encontrada."),
             "docker", "mysql", "init", "01-legacy-payments.sql");
     }
-}
-
-public sealed class TestRequestContext : IRequestContext
-{
-    public string UserId { get; set; } = "maria";
-    public string CorrelationId => "integration-test";
 }
 
 [CollectionDefinition(nameof(MySqlCollection))]

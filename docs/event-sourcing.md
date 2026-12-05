@@ -1,5 +1,9 @@
 # Event Sourcing neste projeto: como saber tudo o que aconteceu com cada pagamento
 
+> **Nota:** este documento explica os conceitos com a implementação própria da POC original
+> (tabelas `payment_events`/`payment_streams`). Nesta POC, essa parte é feita pela biblioteca
+> Marraia.EventSourcing (tabelas `es_*`): veja [usando-a-biblioteca.md](usando-a-biblioteca.md).
+
 > Este documento explica como o Event Sourcing funciona nesta POC. O foco é a pergunta principal:
 > **"como saber todas as alterações e exclusões que o cliente fez nos pagamentos dele?"**
 >

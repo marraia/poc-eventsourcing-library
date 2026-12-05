@@ -1,67 +1,24 @@
-using Payments.Domain.Abstractions;
+using Marraia.EventSourcing.Events;
 
 namespace Payments.Domain.Payments.Events;
 
-// Eventos guardam tipos primitivos (não value objects) para manter o contrato de
-// serialização estável ao longo do tempo. Quem/quando ficam nos metadados do envelope.
+// Eventos de domínio do pagamento, gravados pela Marraia.EventSourcing no modo Histórico de eventos.
+//
+// - O nome em [EventType] é o que fica gravado no banco: estável, nunca muda.
+// - Kind diz como o evento aparece no histórico e na auditoria.
+// - Os eventos NÃO repetem os dados do pagamento: a biblioteca lê a linha da tabela payments na mesma
+//   transação e guarda o estado depois da mudança. O evento carrega só a intenção (o que aconteceu e por quê).
+// - Mudanças feitas direto no banco (legado) e a carga inicial usam eventos internos da biblioteca
+//   (es-row-changed-externally, es-row-imported...), com origem "legacy" ou "import".
 
-public sealed record PaymentRegistered(
-    Guid PaymentId,
-    Guid CustomerId,
-    decimal Amount,
-    string Currency,
-    DateOnly PaymentDate,
-    PaymentMethod Method,
-    string? Description) : IDomainEvent;
+[EventType("payment-registered", Kind = ChangeKind.Created)]
+public sealed record PaymentRegistered : IDomainEvent;
 
-/// <summary>O cliente corrigiu dados de um pagamento já registrado. Carrega os novos valores.</summary>
-public sealed record PaymentAmended(
-    Guid PaymentId,
-    decimal Amount,
-    string Currency,
-    DateOnly PaymentDate,
-    PaymentMethod Method,
-    string? Description,
-    string? Reason) : IDomainEvent;
+[EventType("payment-amended", Kind = ChangeKind.Amended)]
+public sealed record PaymentAmended(string? Reason) : IDomainEvent, IHasReason;
 
-/// <summary>Exclusão lógica: o pagamento some das consultas, mas o histórico permanece.</summary>
-public sealed record PaymentDeleted(Guid PaymentId, string Reason) : IDomainEvent;
+[EventType("payment-deleted", Kind = ChangeKind.Deleted)]
+public sealed record PaymentDeleted(string Reason) : IDomainEvent, IHasReason;
 
-public sealed record PaymentRestored(Guid PaymentId, string? Reason) : IDomainEvent;
-
-// ---------------------------------------------------------------------------------------------
-// Fatos que aconteceram FORA da API. Não passam pelas regras de negócio: apenas registram,
-// no histórico, algo que já é verdade na tabela payments. Não têm motivo (o banco não sabe o porquê).
-// ---------------------------------------------------------------------------------------------
-
-/// <summary>Carga inicial: o pagamento já existia na tabela payments antes do event store.</summary>
-public sealed record PaymentImported(
-    Guid PaymentId,
-    Guid CustomerId,
-    decimal Amount,
-    string Currency,
-    DateOnly PaymentDate,
-    PaymentMethod Method,
-    string? Description) : IDomainEvent;
-
-/// <summary>Um processo legado incluiu o pagamento direto na tabela payments.</summary>
-public sealed record PaymentRegisteredOutsideApi(
-    Guid PaymentId,
-    Guid CustomerId,
-    decimal Amount,
-    string Currency,
-    DateOnly PaymentDate,
-    PaymentMethod Method,
-    string? Description) : IDomainEvent;
-
-/// <summary>Um processo legado alterou a linha direto na tabela payments. Carrega os valores encontrados.</summary>
-public sealed record PaymentChangedOutsideApi(
-    Guid PaymentId,
-    decimal Amount,
-    string Currency,
-    DateOnly PaymentDate,
-    PaymentMethod Method,
-    string? Description) : IDomainEvent;
-
-/// <summary>Um processo legado apagou a linha direto da tabela payments.</summary>
-public sealed record PaymentDeletedOutsideApi(Guid PaymentId) : IDomainEvent;
+[EventType("payment-restored", Kind = ChangeKind.Restored)]
+public sealed record PaymentRestored(string? Reason) : IDomainEvent, IHasReason;

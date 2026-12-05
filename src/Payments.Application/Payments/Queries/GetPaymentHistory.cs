@@ -1,5 +1,6 @@
-using Payments.Application.Abstractions;
+using Marraia.EventSourcing.History;
 using Payments.Application.Payments.History;
+using HistoryEntry = Payments.Application.Payments.History.HistoryEntry;
 
 namespace Payments.Application.Payments.Queries;
 
@@ -10,14 +11,13 @@ public sealed record PaymentHistoryResponse(
     bool IsDeleted,
     IReadOnlyList<HistoryEntry> Entries);
 
-public sealed class GetPaymentHistoryHandler(IEventStore eventStore)
+/// <summary>Cada versão do pagamento: o que mudou (de → para), quando, quem, de onde e por quê.</summary>
+public sealed class GetPaymentHistoryHandler(IEventHistory<PaymentState, Guid> histories)
 {
     public async Task<PaymentHistoryResponse> HandleAsync(Guid paymentId, CancellationToken cancellationToken)
     {
-        var timeline = await PaymentTimelineLoader.LoadAsync(eventStore, paymentId, cancellationToken);
-        var current = timeline.Current;
-
-        return new PaymentHistoryResponse(
-            current.PaymentId, current.CustomerId, current.Version, current.IsDeleted, timeline.Entries());
+        var history = await PaymentHistoryMapping.LoadAsync(histories, paymentId, cancellationToken);
+        return new PaymentHistoryResponse(paymentId, history.Current.State!.CustomerId, (int)history.Current.Version,
+            history.Current.IsDeleted, PaymentHistoryMapping.Entries(history));
     }
 }

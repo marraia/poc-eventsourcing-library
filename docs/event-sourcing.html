@@ -163,6 +163,7 @@
 
 <main>
   <h1>Event Sourcing na POC de Pagamentos</h1>
+<blockquote><p><strong>Nota:</strong> este documento explica os conceitos com a implementação própria da POC original (tabelas <code>payment_events</code>/<code>payment_streams</code>). Nesta POC, essa parte é feita pela biblioteca Marraia.EventSourcing (tabelas <code>es_*</code>): veja <a href="usando-a-biblioteca.html">usando-a-biblioteca.html</a>.</p></blockquote>
   <p class="lead">Como o projeto guarda tudo o que o cliente fez, e como responde à pergunta principal:
     <strong>quais alterações e exclusões o cliente fez nos pagamentos dele, quando, por quem e por quê?</strong></p>
   <div class="callout"><strong>Nesta branch: <code>payments</code> no MySQL, histórico no event store do mesmo MySQL</strong>

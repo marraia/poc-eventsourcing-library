@@ -5,7 +5,9 @@
 **/.vs/
 **/.vscode/
 **/.idea/
-.git/
+**/.git
 .claude/
 docs/
 tests/
+lib/marraia-eventsourcing/tests/
+lib/marraia-eventsourcing/docs/

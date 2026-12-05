@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 using Payments.Api.Endpoints;
 using Payments.Api.Infrastructure;
 using Payments.Application;
-using Payments.Application.Abstractions;
+using Marraia.EventSourcing.AspNetCore;
 using Payments.Infrastructure;
 using Scalar.AspNetCore;
 
@@ -10,10 +10,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services
     .AddApplication()
-    .AddInfrastructure(builder.Configuration);
-
-builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped<IRequestContext, HttpRequestContext>();
+    .AddInfrastructure(builder.Configuration,
+        es => es.UseAspNetCoreContext(o => o.PerformedByHeader = "X-User-Id")); // autor de cada evento
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ExceptionToProblemDetailsHandler>();

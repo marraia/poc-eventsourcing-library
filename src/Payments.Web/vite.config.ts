@@ -5,10 +5,10 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
-    port: 5173,
+    port: 5174,
     proxy: {
       '/api': {
-        target: 'http://localhost:5097',
+        target: 'http://localhost:5098',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },

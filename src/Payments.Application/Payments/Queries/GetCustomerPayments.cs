@@ -1,26 +1,27 @@
+using Marraia.EventSourcing.History;
+using Marraia.EventSourcing.Journal;
 using Payments.Application.Abstractions;
-using Payments.Application.Payments.History;
 
 namespace Payments.Application.Payments.Queries;
 
 /// <summary>
-/// Pagamentos ativos: tabela payments (sempre atualizada).
-/// Excluídos (opcional): a linha não existe mais em payments, então vêm só do event store.
+/// Ativos: tabela payments (sempre atualizada), com a versão vinda do histórico.
+/// Excluídos (opcional): não existem mais na tabela, então vêm do histórico.
 /// </summary>
-public sealed class GetCustomerPaymentsHandler(IPaymentQueries queries, IEventStore eventStore)
+public sealed class GetCustomerPaymentsHandler(IPaymentsTable payments, IEventJournal<PaymentState, Guid> journal, IEventHistory<PaymentState, Guid> histories)
 {
-    public async Task<IReadOnlyList<PaymentResponse>> HandleAsync(
-        Guid customerId, bool includeDeleted, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PaymentResponse>> HandleAsync(Guid customerId, bool includeDeleted, CancellationToken cancellationToken)
     {
-        var active = await queries.ListByCustomerAsync(customerId, cancellationToken);
-        if (!includeDeleted)
-            return active;
+        var rows = await payments.ListByCustomerAsync(customerId, cancellationToken);
+        var versions = await journal.GetVersionsAsync(rows.Select(r => r.PaymentId).ToList(), cancellationToken);
+        var result = rows.Select(r => PaymentResponse.From(r, versions.GetValueOrDefault(r.PaymentId), isDeleted: false));
 
-        var deleted = await DeletedPayments.LoadAsync(queries, eventStore, customerId, cancellationToken);
+        if (includeDeleted)
+        {
+            var deleted = await histories.GetDeletedAsync(customerId.ToString(), cancellationToken);
+            result = result.Concat(deleted.Select(h => PaymentResponse.From(h.Current.State!, h.Current.Version, isDeleted: true)));
+        }
 
-        return active
-            .Concat(deleted.Select(d => d.Payment))
-            .OrderByDescending(p => p.PaymentDate)
-            .ToList();
+        return result.OrderByDescending(p => p.PaymentDate).ToList();
     }
 }

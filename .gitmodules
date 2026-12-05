@@ -1,0 +1,3 @@
+[submodule "lib/marraia-eventsourcing"]
+	path = lib/marraia-eventsourcing
+	url = https://github.com/marraia/marraia-eventsourcing.git
