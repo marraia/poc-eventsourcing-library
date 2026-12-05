@@ -33,37 +33,35 @@ docker compose up -d --build
 
 Se já clonou sem o submódulo: `git submodule update --init`. Para atualizar a biblioteca: `git submodule update --remote`.
 
-Sobem **duas variantes da mesma API**, lado a lado, para comparar onde o histórico (event store) fica.
-O código é o mesmo; muda só a configuração `EventStore:Mode`:
+Sobem **dois exemplos independentes** da mesma aplicação. Cada um tem a **sua API, o seu frontend e os seus bancos**;
+nada é compartilhado. O código é o mesmo: muda só a configuração `EventStore:Mode`, que decide onde o histórico fica.
 
-| | **Event store no mesmo banco** (padrão) | **Event store em outro banco** (outbox) |
+| | **Exemplo 1: histórico no mesmo banco** (padrão) | **Exemplo 2: histórico em outro banco** (outbox) |
 |---|---|---|
 | Frontend | http://localhost:5174 | http://localhost:5175 |
 | API (Scalar) | http://localhost:5098/scalar | http://localhost:5099/scalar |
-| Tabela `payments` | `eslib-mysql`, banco `payments` | `eslib-mysql`, banco `payments_split` |
-| Controle e outbox (`es_streams`, `es_outbox`) | `eslib-mysql`, banco `payments` | `eslib-mysql`, banco `payments_split` |
-| Eventos (`es_events`) | `eslib-mysql`, banco `payments` | **`eslib-eventstore`**, banco `eventstore` |
+| Banco principal: tabela `payments` + `es_streams` | `es-mesmo-banco-mysql`, `localhost:13307` | `es-outro-banco-mysql`, `localhost:13308` |
+| Eventos (`es_events`) | no mesmo banco principal | **`es-outro-banco-eventstore`, `localhost:13309`** |
+| Outbox (`es_outbox`) | não usa | no banco principal |
 | `EventStore:Mode` | `SameDatabase` | `SeparateDatabase` + `ConnectionStrings:EventStore` |
 
-| Banco | Endereço | Usuário / senha |
-|---|---|---|
-| MySQL da aplicação (`eslib-mysql`) | `localhost:13307`, bancos `payments` e `payments_split` | `payments` / `payments` |
-| MySQL do event store (`eslib-eventstore`) | `localhost:13308`, banco `eventstore` | `eventstore` / `eventstore` |
+Bancos: `payments` (usuário `payments`, senha `payments`) nas portas 13307 e 13308; `eventstore` (usuário `eventstore`,
+senha `eventstore`) na 13309. O que é cada banco, strings de conexão e consultas úteis:
+[docs/usando-a-biblioteca.md, seção 10](docs/usando-a-biblioteca.md#10-os-dois-exemplos-e-os-bancos-de-cada-um).
 
-No topo da tela, a etiqueta **Eventos:** mostra em qual banco os eventos estão e, na variante com outro banco,
-quantos ainda estão na outbox. As portas são diferentes das da POC original, para as duas poderem rodar ao mesmo tempo.
+Para subir só um exemplo: `docker compose up -d --build mesmo-banco-web` ou `docker compose up -d --build outro-banco-web`.
 
-**Para ver a outbox em ação (porta 5175):** `docker stop eslib-eventstore`, faça alterações na tela (gravam normalmente;
-a etiqueta mostra os eventos esperando na outbox; o histórico fica indisponível), `docker start eslib-eventstore`
-(em poucos segundos a outbox esvazia e o histórico volta completo).
+No topo da tela, a etiqueta **Eventos:** mostra em qual banco os eventos estão e, no exemplo 2, quantos ainda estão na
+outbox. As portas são diferentes das da POC original, para as duas poderem rodar ao mesmo tempo.
+
+**Para ver a outbox em ação (porta 5175):** `docker stop es-outro-banco-eventstore`, faça alterações na tela (gravam
+normalmente; a etiqueta mostra os eventos esperando na outbox; o histórico fica indisponível),
+`docker start es-outro-banco-eventstore` (em poucos segundos a outbox esvazia e o histórico volta completo).
 
 Para parar: `docker compose down`. Para apagar também os dados: `docker compose down -v`.
 
-Na primeira subida, o MySQL roda [`docker/mysql/init/01-legacy-payments.sql`](docker/mysql/init/01-legacy-payments.sql),
-que cria a tabela `payments` **simulando a tabela legada** (com 4 pagamentos do cliente `22222222-...`),
-e [`02-separate-mode-database.sql`](docker/mysql/init/02-separate-mode-database.sql), que cria a mesma tabela no banco
-`payments_split` (para a variante com o event store em outro banco). Se o volume já existia de antes, rode o 02 à mão:
-`docker exec -i eslib-mysql mysql -uroot -proot < docker/mysql/init/02-separate-mode-database.sql`.
+Na primeira subida, cada banco principal roda [`docker/mysql/init/01-legacy-payments.sql`](docker/mysql/init/01-legacy-payments.sql),
+que cria a tabela `payments` **simulando a tabela legada** (com 4 pagamentos do cliente `22222222-...`).
 Na subida da API, a biblioteca cria as tabelas `es_*` e faz a **carga inicial**: cada linha existente vira um evento `es-row-imported`.
 
 No Docker, o frontend é servido por um **nginx**, que repassa `/api/*` para o container da API,
@@ -77,7 +75,7 @@ fazendo o mesmo papel do proxy do Vite.
 | `UntrustedRoot` / `The SSL connection could not be established` no `dotnet restore` ou no `npm ci` | a rede ou o antivírus inspeciona o HTTPS (Zscaler, Fortinet, proxy corporativo, Kaspersky, Avast...) e o container não confia no certificado | rode `powershell -ExecutionPolicy Bypass -File scripts\export-certificate.ps1` e depois `docker compose build --no-cache`. Detalhes em [`certs/README.md`](certs/README.md) |
 | `no matching manifest for windows/amd64` | Docker Desktop no modo *Windows containers* | clique com o botão direito no ícone do Docker → *Switch to Linux containers* |
 | `Additional property name is not allowed` | Compose v1 antigo (`docker-compose` com hífen) | use o Compose v2: `docker compose` (com espaço), que já vem com o Docker Desktop atual |
-| `port is already allocated` (5174, 5098 ou 13307) | outra aplicação usando a porta | pare a aplicação ou mude a porta da esquerda em `docker-compose.yml` (ex.: `"5175:80"`) |
+| `port is already allocated` (5174, 5175, 5098, 5099, 13307, 13308 ou 13309) | outra aplicação usando a porta | pare a aplicação ou mude a porta da esquerda em `docker-compose.yml` (ex.: `"5175:80"`) |
 | `Biblioteca ausente em lib/marraia-eventsourcing` | clonado sem o submódulo | `git submodule update --init` |
 | `COPY failed: ... src/Payments.Domain/...: not found` | build rodado de dentro de `src/Payments.Api` | rode `docker compose up -d --build` **na raiz do repositório** |
 
@@ -89,7 +87,7 @@ fazendo o mesmo papel do proxy do Vite.
 Pré-requisitos: Docker, .NET 10 SDK e Node 20+.
 
 ```bash
-docker compose up -d mysql                                    # só o banco
+docker compose up -d mesmo-banco-mysql                        # só o banco do exemplo 1
 dotnet run --project src/Payments.Api --launch-profile http   # API em http://localhost:5098
 
 cd src/Payments.Web
@@ -97,7 +95,9 @@ npm install                                                   # só na primeira 
 npm run dev                                                   # Frontend em http://localhost:5174
 ```
 
-Se os containers `api` e `web` estiverem rodando, pare-os antes (`docker compose stop api web`), porque usam as mesmas portas.
+Se os containers do exemplo 1 estiverem rodando, pare-os antes (`docker compose stop mesmo-banco-api mesmo-banco-web`), porque usam as mesmas portas.
+
+Para o exemplo 2 fora do Docker: `docker compose up -d outro-banco-mysql outro-banco-eventstore` e `dotnet run --project src/Payments.Api --launch-profile http-outro-banco` (API em http://localhost:5099; o `npm run dev` aponta para a 5098, então teste o exemplo 2 pelo Scalar ou troque o `target` em `vite.config.ts`).
 
 - No modo local, o frontend chama a API pelo proxy do Vite (`/api/*` → `:5098`), sem CORS.
 - UI da API (Scalar): http://localhost:5098/scalar
@@ -106,7 +106,7 @@ Se os containers `api` e `web` estiverem rodando, pare-os antes (`docker compose
 - **Como o Event Sourcing funciona aqui:** [`docs/event-sourcing.md`](docs/event-sourcing.md) (ou abra [`docs/event-sourcing.html`](docs/event-sourcing.html) no navegador)
 - Testes: `dotnet test`
 - Testes de integração (`tests/Payments.IntegrationTests`) sobem um MySQL 8.4 real com Testcontainers: precisam do Docker rodando
-- Para olhar os bancos (DBeaver, Workbench, `mysql`): strings de conexão, o que é cada banco e consultas úteis em [docs/usando-a-biblioteca.md, seção 10](docs/usando-a-biblioteca.md#10-olhando-os-bancos-o-que-é-cada-um)
+- Para olhar os bancos (DBeaver, Workbench, `mysql`): strings de conexão, o que é cada banco e consultas úteis em [docs/usando-a-biblioteca.md, seção 10](docs/usando-a-biblioteca.md#10-os-dois-exemplos-e-os-bancos-de-cada-um)
 
 O header `X-User-Id` identifica quem fez a operação. Na POC é um header; em produção viria do token.
 

@@ -1,55 +1,109 @@
 # Sobe tudo: docker compose up -d --build
 #
-# Duas variantes da MESMA API, lado a lado, para comparar onde o histórico (event store) fica:
+# DOIS EXEMPLOS INDEPENDENTES da mesma aplicação, cada um com a sua API, o seu frontend e os SEUS bancos.
+# O código é o mesmo; muda só onde o histórico (event store) fica, por configuração (EventStore:Mode).
 #
-#   Event store no MESMO banco (padrão)         Event store em OUTRO banco (outbox)
-#   Frontend  http://localhost:5174             Frontend  http://localhost:5175
-#   API       http://localhost:5098/scalar      API       http://localhost:5099/scalar
-#   payments + es_* em eslib-mysql/payments     payments + controle + outbox em eslib-mysql/payments_split
-#                                               es_events em eslib-eventstore/eventstore
+#   EXEMPLO 1 - histórico no MESMO banco          EXEMPLO 2 - histórico em OUTRO banco
+#   Frontend  http://localhost:5174               Frontend  http://localhost:5175
+#   API       http://localhost:5098/scalar        API       http://localhost:5099/scalar
+#   MySQL     localhost:13307  banco payments     MySQL principal   localhost:13308  banco payments
+#             (payments + es_streams + es_events)                   (payments + es_streams + es_outbox)
+#                                                 MySQL event store localhost:13309  banco eventstore
+#                                                                   (es_events)
 #
-#   MySQL da aplicação  localhost:13307  (payments / payments)  bancos payments e payments_split
-#   MySQL do event store localhost:13308 (eventstore / eventstore) banco eventstore
+#   Usuário/senha: payments/payments nos bancos "payments"; eventstore/eventstore no banco "eventstore".
 #
-# Portas e nomes diferentes da POC original (poc-eventsourcing), para as duas poderem rodar juntas.
+# Para subir só um exemplo:
+#   docker compose up -d --build mesmo-banco-web
+#   docker compose up -d --build outro-banco-web
 name: poc-eventsourcing-library
+
+x-healthcheck: &healthcheck
+  # -h 127.0.0.1 força TCP: o servidor temporário da inicialização não aceita TCP, evitando falso positivo.
+  test: ["CMD-SHELL", "mysql -h 127.0.0.1 -u$${MYSQL_USER} -p$${MYSQL_PASSWORD} -e 'SELECT 1' $${MYSQL_DATABASE}"]
+  interval: 5s
+  timeout: 5s
+  retries: 30
+  start_period: 20s
+
+# Banco principal de cada exemplo: a tabela "payments" simulando a tabela legada (criada na primeira subida do volume).
+x-legacy-db: &legacy-db
+  image: mysql:8.4
+  restart: unless-stopped
+  healthcheck: *healthcheck
+  environment:
+    MYSQL_ROOT_PASSWORD: root
+    MYSQL_DATABASE: payments
+    MYSQL_USER: payments
+    MYSQL_PASSWORD: payments
+    TZ: UTC
 
 x-api: &api
   image: poc-eventsourcing-library-api:local
   restart: unless-stopped
+  build:
+    context: .
+    dockerfile: src/Payments.Api/Dockerfile
 
 x-web: &web
   image: poc-eventsourcing-library-web:local
   restart: unless-stopped
+  build:
+    context: .
+    dockerfile: src/Payments.Web/Dockerfile
 
 services:
-  mysql:
-    image: mysql:8.4
-    container_name: eslib-mysql
-    environment:
-      MYSQL_ROOT_PASSWORD: root
-      MYSQL_DATABASE: payments
-      MYSQL_USER: payments
-      MYSQL_PASSWORD: payments
-      TZ: UTC
+  # ================================================= EXEMPLO 1: histórico no MESMO banco da tabela
+  mesmo-banco-mysql:
+    <<: *legacy-db
+    container_name: es-mesmo-banco-mysql
     ports:
       - "13307:3306"
     volumes:
-      - eslib-mysql-data:/var/lib/mysql
-      # Tabela "payments" simulando a tabela legada, nos bancos payments e payments_split (só na primeira subida do volume).
+      - mesmo-banco-mysql-data:/var/lib/mysql
       - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
-    healthcheck:
-      # -h 127.0.0.1 força TCP: o servidor temporário da inicialização não aceita TCP, evitando falso positivo.
-      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -upayments -ppayments -e 'SELECT 1' payments"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 20s
 
-  # Banco só do histórico, para a variante "event store em outro banco". As tabelas es_* são criadas pela API.
-  eventstore:
+  mesmo-banco-api:
+    <<: *api
+    container_name: es-mesmo-banco-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      EventStore__Mode: SameDatabase
+      # Marraia.MySql usa o driver MySql.Data (mesma string de conexão das aplicações existentes).
+      ConnectionStrings__Payments: Server=mesmo-banco-mysql;Port=3306;Database=payments;User ID=payments;Password=payments;SslMode=Disabled;AllowPublicKeyRetrieval=True
+    ports:
+      - "5098:8080"
+    depends_on:
+      mesmo-banco-mysql:
+        condition: service_healthy
+
+  mesmo-banco-web:
+    <<: *web
+    container_name: es-mesmo-banco-web
+    environment:
+      API_UPSTREAM: http://mesmo-banco-api:8080
+    ports:
+      - "5174:80"
+    depends_on:
+      - mesmo-banco-api
+
+  # ================================================= EXEMPLO 2: histórico em OUTRO banco (outbox)
+  # Banco principal: a mesma tabela "payments" do exemplo 1, mas num servidor só deste exemplo.
+  outro-banco-mysql:
+    <<: *legacy-db
+    container_name: es-outro-banco-mysql
+    ports:
+      - "13308:3306"
+    volumes:
+      - outro-banco-mysql-data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+
+  # Banco só do histórico. As tabelas es_* são criadas pela API.
+  outro-banco-eventstore:
     image: mysql:8.4
-    container_name: eslib-eventstore
+    restart: unless-stopped
+    healthcheck: *healthcheck
+    container_name: es-outro-banco-eventstore
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: eventstore
@@ -57,78 +111,36 @@ services:
       MYSQL_PASSWORD: eventstore
       TZ: UTC
     ports:
-      - "13308:3306"
+      - "13309:3306"
     volumes:
-      - eslib-eventstore-data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -ueventstore -peventstore -e 'SELECT 1' eventstore"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 20s
+      - outro-banco-eventstore-data:/var/lib/mysql
 
-  # ------------------------------------------------ variante 1: event store no MESMO banco
-  api:
+  outro-banco-api:
     <<: *api
-    build:
-      context: .
-      dockerfile: src/Payments.Api/Dockerfile
-    container_name: eslib-api
-    environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      EventStore__Mode: SameDatabase
-      # Marraia.MySql usa o driver MySql.Data (mesma string de conexão das aplicações existentes).
-      ConnectionStrings__Payments: Server=mysql;Port=3306;Database=payments;User ID=payments;Password=payments;SslMode=Disabled;AllowPublicKeyRetrieval=True
-    ports:
-      - "5098:8080"
-    depends_on:
-      mysql:
-        condition: service_healthy
-
-  web:
-    <<: *web
-    build:
-      context: .
-      dockerfile: src/Payments.Web/Dockerfile
-    container_name: eslib-web
-    environment:
-      API_UPSTREAM: http://api:8080
-    ports:
-      - "5174:80"
-    depends_on:
-      - api
-
-  # ------------------------------------------------ variante 2: event store em OUTRO banco
-  api-split:
-    <<: *api
-    pull_policy: never   # mesma imagem da "api", construída acima
-    container_name: eslib-api-split
+    container_name: es-outro-banco-api
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       EventStore__Mode: SeparateDatabase
-      ConnectionStrings__Payments: Server=mysql;Port=3306;Database=payments_split;User ID=payments;Password=payments;SslMode=Disabled;AllowPublicKeyRetrieval=True
-      ConnectionStrings__EventStore: Server=eventstore;Port=3306;Database=eventstore;User ID=eventstore;Password=eventstore;SslMode=Disabled;AllowPublicKeyRetrieval=True
+      ConnectionStrings__Payments: Server=outro-banco-mysql;Port=3306;Database=payments;User ID=payments;Password=payments;SslMode=Disabled;AllowPublicKeyRetrieval=True
+      ConnectionStrings__EventStore: Server=outro-banco-eventstore;Port=3306;Database=eventstore;User ID=eventstore;Password=eventstore;SslMode=Disabled;AllowPublicKeyRetrieval=True
     ports:
       - "5099:8080"
     depends_on:
-      mysql:
+      outro-banco-mysql:
         condition: service_healthy
-      api:
-        condition: service_started   # garante que a imagem já foi construída
-      # Sem depender do eventstore de propósito: se ele estiver fora, a API sobe e os eventos esperam na outbox.
+      # Sem depender do event store de propósito: se ele estiver fora, a API sobe e os eventos esperam na outbox.
 
-  web-split:
+  outro-banco-web:
     <<: *web
-    pull_policy: never
-    container_name: eslib-web-split
+    container_name: es-outro-banco-web
     environment:
-      API_UPSTREAM: http://api-split:8080
+      API_UPSTREAM: http://outro-banco-api:8080
     ports:
       - "5175:80"
     depends_on:
-      - api-split
-      - web
+      - outro-banco-api
 
 volumes:
-  eslib-mysql-data:
-  eslib-eventstore-data:
+  mesmo-banco-mysql-data:
+  outro-banco-mysql-data:
+  outro-banco-eventstore-data:

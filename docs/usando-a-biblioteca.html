@@ -155,7 +155,7 @@
     <li><a href="#s7">7. O que o legado faz direto no banco</a></li>
     <li><a href="#s8">8. O que fica no banco</a></li>
     <li><a href="#s9">9. Event store no mesmo banco ou em outro banco</a></li>
-    <li><a href="#s10">10. Olhando os bancos: o que é cada um</a></li>
+    <li><a href="#s10">10. Os dois exemplos e os bancos de cada um</a></li>
     <li><a href="#s11">11. Como experimentar</a></li>
   </ol>
 </nav>
@@ -308,25 +308,28 @@ if (eventStore.IsSeparate)
 <tr><td>Restaurar excluído</td><td>funciona</td><td>funciona (a cópia da linha fica em <code>es_streams</code>, no banco da tabela)</td></tr>
 <tr><td>Quando escolher</td><td>a maioria dos sistemas</td><td>volume alto, ou para não pesar o banco principal</td></tr>
 </table>
-<p>No Docker, as duas rodam lado a lado: <strong>5174</strong> (mesmo banco) e <strong>5175</strong> (outro banco). A etiqueta <strong>Eventos:</strong> no topo da tela mostra qual é qual e, na 5175, quantos eventos estão na outbox. Na aba <strong>Eventos brutos</strong>, um evento ainda não entregue aparece como <strong>na outbox</strong>.</p>
+<p>No Docker, as duas rodam como <strong>dois exemplos independentes, cada um com os seus bancos</strong> (seção 10): <strong>5174</strong> (mesmo banco) e <strong>5175</strong> (outro banco). A etiqueta <strong>Eventos:</strong> no topo da tela mostra qual é qual e, na 5175, quantos eventos estão na outbox. Na aba <strong>Eventos brutos</strong>, um evento ainda não entregue aparece como <strong>na outbox</strong>.</p>
 <p>Para ver a outbox em ação na 5175:</p>
 <ol>
-<li><code>docker stop eslib-eventstore</code>;</li>
+<li><code>docker stop es-outro-banco-eventstore</code>;</li>
 <li>altere ou exclua um pagamento: grava normalmente, e a etiqueta mostra <code>N na outbox</code> em vermelho, com o erro;</li>
-<li><code>docker start eslib-eventstore</code>: em poucos segundos a outbox esvazia e o histórico volta completo.</li>
+<li><code>docker start es-outro-banco-eventstore</code>: em poucos segundos a outbox esvazia e o histórico volta completo.</li>
 </ol>
-<h2 id="s10">10. Olhando os bancos: o que é cada um</h2>
-<p>São <strong>dois exemplos da mesma aplicação</strong>. A única diferença entre eles é <strong>onde o histórico (os eventos) é guardado</strong>.</p>
-<h3>Os dois servidores MySQL no Docker</h3>
+<h2 id="s10">10. Os dois exemplos e os bancos de cada um</h2>
+<p>O Docker sobe <strong>dois exemplos independentes</strong> da mesma aplicação. Cada um tem a <strong>sua API, o seu frontend e os seus bancos</strong>; nada é compartilhado entre eles. O código é o mesmo: a única diferença é <strong>onde o histórico (os eventos) é guardado</strong>, decidido por configuração (seção 9).</p>
 <table>
-<tr><th>Servidor (container)</th><th>Porta</th><th>Bancos dentro dele</th></tr>
-<tr><td><code>eslib-mysql</code></td><td>13307</td><td><code>payments</code> e <code>payments_split</code></td></tr>
-<tr><td><code>eslib-eventstore</code></td><td>13308</td><td><code>eventstore</code></td></tr>
+<tr><th></th><th><strong>Exemplo 1: histórico no mesmo banco</strong></th><th><strong>Exemplo 2: histórico em outro banco</strong></th></tr>
+<tr><td>Frontend</td><td>http://localhost:5174</td><td>http://localhost:5175</td></tr>
+<tr><td>API</td><td>http://localhost:5098/scalar</td><td>http://localhost:5099/scalar</td></tr>
+<tr><td>Banco principal (a tabela <code>payments</code>)</td><td><code>es-mesmo-banco-mysql</code>, porta 13307</td><td><code>es-outro-banco-mysql</code>, porta 13308</td></tr>
+<tr><td>Banco do histórico (<code>es_events</code>)</td><td>o mesmo banco principal</td><td><code>es-outro-banco-eventstore</code>, porta 13309</td></tr>
+<tr><td>Configuração</td><td><code>EventStore:Mode = SameDatabase</code></td><td><code>EventStore:Mode = SeparateDatabase</code> + <code>ConnectionStrings:EventStore</code></td></tr>
 </table>
-<p>Eles simulam a realidade de produção: <code>eslib-mysql</code> é o <strong>banco principal</strong>, onde está a tabela legada, e <code>eslib-eventstore</code> é um <strong>segundo banco, só para o histórico</strong>.</p>
-<h3>Exemplo 1: tudo no mesmo banco (tela http://localhost:5174)</h3>
-<p>Conexão: <code>localhost:13307</code>, banco <code>payments</code>, usuário <code>payments</code>, senha <code>payments</code>.</p>
-<pre><code>eslib-mysql (13307)
+<p>Nos dois exemplos o banco principal se chama <code>payments</code> e tem a mesma tabela <code>payments</code>, com os mesmos 4 pagamentos iniciais: é a "sua tabela de sempre". Para subir só um deles:</p>
+<pre><code>docker compose up -d --build mesmo-banco-web    # só o exemplo 1
+docker compose up -d --build outro-banco-web    # só o exemplo 2</code></pre>
+<h3>Exemplo 1: tudo no mesmo banco</h3>
+<pre><code>es-mesmo-banco-mysql (13307)
 └── banco payments
     ├── payments      ← a tabela legada (estado atual)
     ├── es_streams    ← controle: versão atual de cada pagamento
@@ -337,52 +340,51 @@ if (eventStore.IsSeparate)
 <li>um evento novo entra em <code>es_events</code> (por exemplo: "PaymentAmended, v3, por maria, motivo X");</li>
 <li><code>es_streams</code> passa a dizer "esse pagamento está na versão 3".</li>
 </ol>
-<p>Ou grava tudo, ou nada. O histórico nunca fica atrasado, e <strong>essa conexão sozinha mostra tudo</strong>.</p>
-<h3>Exemplo 2: histórico em outro banco (tela http://localhost:5175)</h3>
-<p>Aqui são <strong>duas conexões</strong>, porque o dado está dividido entre dois servidores.</p>
-<p>Conexão da tabela: <code>localhost:13307</code>, banco <code>payments_split</code>, usuário <code>payments</code>, senha <code>payments</code>.</p>
-<pre><code>eslib-mysql (13307)
-└── banco payments_split
-    ├── payments      ← a tabela legada (igual ao exemplo 1)
-    ├── es_streams    ← controle de versões (igual ao exemplo 1)
-    └── es_outbox     ← "caixa de saída": eventos esperando para ir ao outro banco</code></pre>
-<p>Conexão do event store: <code>localhost:13308</code>, banco <code>eventstore</code>, usuário <code>eventstore</code>, senha <code>eventstore</code>.</p>
-<pre><code>eslib-eventstore (13308)
-└── banco eventstore
-    └── es_events     ← o histórico fica AQUI</code></pre>
+<p>Ou grava tudo, ou nada. O histórico nunca fica atrasado, e <strong>uma conexão só mostra tudo</strong>.</p>
+<h3>Exemplo 2: histórico em outro banco</h3>
+<pre><code>es-outro-banco-mysql (13308)                 es-outro-banco-eventstore (13309)
+└── banco payments                           └── banco eventstore
+    ├── payments    ← a tabela legada            └── es_events   ← o histórico fica AQUI
+    ├── es_streams  ← controle de versões                ▲
+    └── es_outbox   ← "caixa de saída" ──────────────────┘ (~1 segundo depois)</code></pre>
 <p>Quando um pagamento é alterado:</p>
 <ol>
 <li><strong>Na transação do banco principal:</strong> atualiza <code>payments</code>, atualiza <code>es_streams</code> e coloca o evento em <code>es_outbox</code>. Não existe transação entre dois servidores, por isso o evento fica primeiro nessa caixa de saída.</li>
-<li><strong>Cerca de 1 segundo depois:</strong> um processo em segundo plano da biblioteca pega o evento da <code>es_outbox</code> e grava em <code>es_events</code> no <code>eventstore</code>. A linha da outbox é marcada como entregue.</li>
+<li><strong>Cerca de 1 segundo depois:</strong> um processo em segundo plano da biblioteca pega o evento da <code>es_outbox</code> e grava em <code>es_events</code> no <code>eventstore</code>. A linha da outbox é marcada como entregue (<code>delivered_at</code>) e apagada depois de 1 dia.</li>
 </ol>
 <p>Se o <code>eventstore</code> cair, a aplicação continua gravando: os eventos se acumulam na <code>es_outbox</code> e são entregues quando ele voltar. Nada se perde.</p>
-<div class="callout"><p>O banco <code>payments_split</code> é só uma cópia separada da tabela <code>payments</code> para o exemplo 2, para os dois exemplos não se misturarem. Na aplicação real, seria a mesma tabela de sempre.</p></div>
 <h3>Onde olhar cada coisa</h3>
 <table>
-<tr><th>Quero ver…</th><th>Exemplo 1 (5174)</th><th>Exemplo 2 (5175)</th></tr>
-<tr><td>o pagamento como está hoje</td><td><code>payments</code> → tabela <code>payments</code></td><td><code>payments_split</code> → tabela <code>payments</code></td></tr>
-<tr><td>o histórico (eventos)</td><td><code>payments</code> → <code>es_events</code></td><td><strong><code>eventstore</code> → <code>es_events</code></strong></td></tr>
-<tr><td>em que versão cada pagamento está</td><td><code>payments</code> → <code>es_streams</code></td><td><code>payments_split</code> → <code>es_streams</code></td></tr>
-<tr><td>eventos ainda a caminho</td><td>não existe</td><td><code>payments_split</code> → <code>es_outbox</code></td></tr>
+<tr><th>Quero ver…</th><th>Exemplo 1 (13307)</th><th>Exemplo 2</th></tr>
+<tr><td>o pagamento como está hoje</td><td><code>payments</code></td><td><code>payments</code> no banco principal (13308)</td></tr>
+<tr><td>o histórico (eventos)</td><td><code>es_events</code></td><td><strong><code>es_events</code> no <code>eventstore</code> (13309)</strong></td></tr>
+<tr><td>em que versão cada pagamento está</td><td><code>es_streams</code></td><td><code>es_streams</code> no banco principal (13308)</td></tr>
+<tr><td>eventos a caminho do outro banco</td><td>não existe</td><td><code>es_outbox</code> no banco principal (13308), com <code>delivered_at</code> vazio</td></tr>
 </table>
 <h3>Strings de conexão</h3>
 <table>
 <tr><th>Conexão</th><th>String de conexão (.NET)</th></tr>
-<tr><td>Exemplo 1: tabela e eventos</td><td><code>Server=localhost;Port=13307;Database=payments;User ID=payments;Password=payments</code></td></tr>
-<tr><td>Exemplo 2: tabela, controle e outbox</td><td><code>Server=localhost;Port=13307;Database=payments_split;User ID=payments;Password=payments</code></td></tr>
-<tr><td>Exemplo 2: event store</td><td><code>Server=localhost;Port=13308;Database=eventstore;User ID=eventstore;Password=eventstore</code></td></tr>
+<tr><td>Exemplo 1: tabela e histórico</td><td><code>Server=localhost;Port=13307;Database=payments;User ID=payments;Password=payments</code></td></tr>
+<tr><td>Exemplo 2: banco principal (tabela, controle e outbox)</td><td><code>Server=localhost;Port=13308;Database=payments;User ID=payments;Password=payments</code></td></tr>
+<tr><td>Exemplo 2: event store (histórico)</td><td><code>Server=localhost;Port=13309;Database=eventstore;User ID=eventstore;Password=eventstore</code></td></tr>
 </table>
 <p>No DBeaver ou em outra ferramenta JDBC, use <code>jdbc:mysql://localhost:13307/payments</code> (troque a porta e o banco conforme a tabela acima) com as propriedades <code>allowPublicKeyRetrieval=true</code> e <code>useSSL=false</code>, que o MySQL 8 exige numa conexão local sem SSL.</p>
 <h3>Consultas úteis</h3>
-<p>No banco da tabela (<code>payments</code> ou <code>payments_split</code>):</p>
+<p>No banco principal (13307 ou 13308):</p>
 <pre><code>SELECT * FROM payments;
 SELECT stream_id, version, updated_at FROM es_streams;
-SELECT * FROM es_outbox ORDER BY id DESC;   -- só payments_split: eventos a caminho do outro banco</code></pre>
-<p>No banco do histórico (<code>payments</code> no exemplo 1, <code>eventstore</code> no exemplo 2):</p>
+SELECT id, stream_id, version, created_at, delivered_at, attempts, last_error
+FROM es_outbox ORDER BY id DESC;   -- só no exemplo 2</code></pre>
+<p>No banco do histórico (13307 no exemplo 1, 13309 no exemplo 2):</p>
 <pre><code>SELECT position, stream_id, version, event_type, source, performed_by, occurred_at, data
 FROM es_events
 ORDER BY position;</code></pre>
-<p>Para ver os dois lados no exemplo 2: inclua um pagamento na tela 5175 e consulte <code>payments_split.payments</code> (a linha aparece na hora) e <code>eventstore.es_events</code> (o evento chega em cerca de 1 segundo). Para ver a outbox segurando eventos, siga os passos do fim da seção 9.</p>
+<p>Para ver os dois lados no exemplo 2: inclua um pagamento na tela 5175 e consulte <code>payments</code> na porta 13308 (a linha aparece na hora) e <code>es_events</code> na porta 13309 (o evento chega em cerca de 1 segundo). Para ver a outbox segurando eventos, siga os passos do fim da seção 9.</p>
+<h3>Rodando a API fora do Docker</h3>
+<p>Com os bancos no Docker, dá para rodar a API pelo <code>dotnet run</code> em qualquer um dos dois modos:</p>
+<pre><code>dotnet run --project src/Payments.Api --launch-profile http               # exemplo 1 (porta 5098)
+dotnet run --project src/Payments.Api --launch-profile http-outro-banco   # exemplo 2 (porta 5099)</code></pre>
+<p>O perfil <code>http-outro-banco</code> só troca três configurações: <code>EventStore__Mode</code>, <code>ConnectionStrings__Payments</code> e <code>ConnectionStrings__EventStore</code>.</p>
 <h2 id="s11">11. Como experimentar</h2>
 <pre><code>git clone --recurse-submodules https://github.com/marraia/poc-eventsourcing-library.git
 cd poc-eventsourcing-library
@@ -396,7 +398,7 @@ docker compose up -d --build</code></pre>
 <li>abra as abas <strong>Histórico</strong>, <strong>Viagem no tempo</strong>, <strong>Comparar versões</strong> e <strong>Eventos brutos</strong>;</li>
 <li>abra a <strong>Auditoria do cliente</strong>.</li>
 </ol>
-<p>Para olhar os bancos e entender o que é cada um, veja a seção 10.</p>
+<p>Para entender os dois exemplos e olhar os bancos de cada um, veja a seção 10.</p>
   <footer>Versão Markdown: <code>usando-a-biblioteca.md</code></footer>
 </main>
 </div>
