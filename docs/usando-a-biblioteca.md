@@ -164,6 +164,13 @@ Esses eventos aparecem com origem `legacy` e autor `legacy-system`. Limitações
 duas mudanças do legado no mesmo intervalo viram uma só; a hora é a da detecção; não há autor real nem motivo.
 Em produção no Cloud SQL, a captura pode trocar para Google Datastream sem mudar os eventos.
 
+**Custo em tabelas grandes.** Cada ciclo verifica a tabela inteira e registra todas as mudanças no mesmo ciclo, lendo
+em blocos pela chave e comparando no banco com índice. Só uma instância da API reconcilia cada tabela por vez, e as
+tabelas (`payments`, `invoices`) rodam em paralelo. Referência medida no Docker Desktop: **1 milhão de linhas ≈ 14 s
+por passada**; 12 mil mudanças do legado registradas em ≈ 1 minuto. Na POC o intervalo é 10 s porque as tabelas são
+pequenas; em produção, use um intervalo bem maior que a duração da passada (ex.: 1 hora para tabelas de milhões de
+linhas). Detalhes e medição: ADR-0005 da biblioteca.
+
 ## 7.1 Mais de uma tabela: as faturas
 
 A POC tem uma **segunda tabela legada**, `invoices` (script `docker/mysql/init/02-legacy-invoices.sql`), para mostrar

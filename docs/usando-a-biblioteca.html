@@ -282,6 +282,7 @@ transaction.Commit();</code></pre>
 <tr><td><code>DELETE FROM payments ...</code></td><td><code>es-row-deleted-externally</code></td><td>na próxima reconciliação</td></tr>
 </table>
 <p>Esses eventos aparecem com origem <code>legacy</code> e autor <code>legacy-system</code>. Limitações (da reconciliação, não do desenho): duas mudanças do legado no mesmo intervalo viram uma só; a hora é a da detecção; não há autor real nem motivo. Em produção no Cloud SQL, a captura pode trocar para Google Datastream sem mudar os eventos.</p>
+<p><strong>Custo em tabelas grandes.</strong> Cada ciclo verifica a tabela inteira e registra todas as mudanças no mesmo ciclo, lendo em blocos pela chave e comparando no banco com índice. Só uma instância da API reconcilia cada tabela por vez, e as tabelas (<code>payments</code>, <code>invoices</code>) rodam em paralelo. Referência medida no Docker Desktop: <strong>1 milhão de linhas ≈ 14 s por passada</strong>; 12 mil mudanças do legado registradas em ≈ 1 minuto. Na POC o intervalo é 10 s porque as tabelas são pequenas; em produção, use um intervalo bem maior que a duração da passada (ex.: 1 hora para tabelas de milhões de linhas). Detalhes e medição: ADR-0005 da biblioteca.</p>
 <h2 id="s8">7.1 Mais de uma tabela: as faturas</h2>
 <p>A POC tem uma <strong>segunda tabela legada</strong>, <code>invoices</code> (script <code>docker/mysql/init/02-legacy-invoices.sql</code>), para mostrar como acrescentar tabelas ao mesmo event store. Ela é diferente de <code>payments</code> de propósito:</p>
 <table>
