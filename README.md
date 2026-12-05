@@ -1,5 +1,11 @@
 # POC — Pagamentos com Event Sourcing (.NET 10 + MySQL)
 
+> **Este repositório é a POC que consome a biblioteca [Marraia.EventSourcing](https://github.com/marraia/marraia-eventsourcing).**
+> Ele começou como cópia da branch `feature/mysql-read-model` de [poc-eventsourcing](https://github.com/marraia/poc-eventsourcing),
+> que continua intocada como referência. Durante o MVP da biblioteca, a infraestrutura própria daqui (event store, repositório,
+> reconciliação, histórico) será substituída pelos pacotes `Marraia.EventSourcing.*`, no modo **Histórico de eventos**,
+> e uma entidade nova será adicionada no modo **Event Sourcing**.
+
 API para incluir, alterar e excluir pagamentos, guardando **tudo** o que aconteceu com cada um.
 Cada operação vira um **evento imutável** num event store; o estado atual, o histórico, a "viagem no tempo"
 e a comparação entre versões são derivados desses eventos.
