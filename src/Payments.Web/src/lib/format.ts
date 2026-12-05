@@ -30,7 +30,13 @@ export const FIELD_LABELS: Record<string, string> = {
   method: 'Método',
   description: 'Descrição',
   isDeleted: 'Excluído',
+  number: 'Número',
+  total: 'Total',
+  dueDate: 'Vencimento',
+  status: 'Situação',
 }
+
+export const INVOICE_STATUS_LABELS: Record<string, string> = { Open: 'Em aberto', Paid: 'Paga', Cancelled: 'Cancelada' }
 
 export function formatMoney(amount: number, currency = 'BRL') {
   try {
@@ -56,7 +62,10 @@ export const formatDateTime = (iso: string) =>
 export function formatFieldValue(field: string, value: unknown): string {
   if (value === null || value === undefined) return '—'
   switch (field) {
-    case 'amount': return formatNumber(Number(value))
+    case 'amount':
+    case 'total': return formatNumber(Number(value))
+    case 'dueDate': return formatDate(String(value))
+    case 'status': return INVOICE_STATUS_LABELS[String(value)] ?? String(value)
     case 'paymentDate': return formatDate(String(value))
     case 'method': return METHOD_LABELS[value as PaymentMethod] ?? String(value)
     case 'isDeleted': return value ? 'sim' : 'não'

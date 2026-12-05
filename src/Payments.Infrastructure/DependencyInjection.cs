@@ -7,8 +7,10 @@ using Marraia.MySql.Configurations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Payments.Application.Abstractions;
+using Payments.Application.Invoices;
 using Payments.Application.Payments;
 using Payments.Domain.Payments.Events;
+using Payments.Infrastructure.Invoices;
 using Payments.Infrastructure.Legacy;
 using Payments.Infrastructure.MySql;
 using Payments.Infrastructure.Payments;
@@ -32,9 +34,10 @@ public static class DependencyInjection
         services.AddMySql(connectionString);
         services.AddScoped<IUnitOfWork, MarraiaUnitOfWork>();
         services.AddScoped<IPaymentsTable, PaymentsTable>();
+        services.AddScoped<IInvoicesTable, InvoicesTable>();
         services.AddSingleton<LegacyProcessSimulator>(); // só para demonstração
 
-        // 2. Histórico de eventos da tabela payments (Marraia.EventSourcing, modo Histórico de eventos).
+        // 2. Histórico de eventos das tabelas payments e invoices (Marraia.EventSourcing, modo Histórico de eventos).
         services.AddEventSourcing(es =>
         {
             es.UseMarraiaMySql()                                            // mesma conexão e transação do IUnitOfWork
@@ -51,6 +54,24 @@ public static class DependencyInjection
                           .Column(x => x.Method, "method")
                           .Column(x => x.Description, "description"))
                    .PartitionBy(x => x.CustomerId);   // auditoria e excluídos por cliente
+
+                  if (legacy.GetValue("Enabled", true))
+                      j.DetectExternalChanges(TimeSpan.FromSeconds(legacy.GetValue("IntervalSeconds", 10)));
+                  if (legacy.GetValue("AutoImportBaseline", true))
+                      j.ImportBaselineOnStartup();
+              })
+              // Mais uma tabela no mesmo event store: um AddEventJournal por tabela, cada uma com o seu tipo de
+              // estado e o seu nome (stream type). As tabelas es_* são as mesmas; a coluna stream_type separa.
+              .AddEventJournal<InvoiceState, long>("invoice", j =>   // chave BIGINT AUTO_INCREMENT
+              {
+                  j.Table("invoices", t => t
+                          .Key(x => x.InvoiceId, "invoice_id")
+                          .Column(x => x.CustomerId, "customer_id")
+                          .Column(x => x.Number, "number")
+                          .Column(x => x.Total, "total")
+                          .Column(x => x.DueDate, "due_date")
+                          .Column(x => x.Status, "status"))
+                   .PartitionBy(x => x.CustomerId);
 
                   if (legacy.GetValue("Enabled", true))
                       j.DetectExternalChanges(TimeSpan.FromSeconds(legacy.GetValue("IntervalSeconds", 10)));

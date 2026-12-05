@@ -44,7 +44,7 @@ public sealed class PaymentsOnMySqlTests(MySqlFixture db)
         db.RunAsync<RestorePaymentHandler, PaymentCommandResult>(h => h.HandleAsync(new RestorePaymentCommand(id, null, "excluído por engano"), Ct));
 
     private Task<CaptureResult> ReconcileAsync() =>
-        db.RunAsync<IEnumerable<IExternalChangeCapture>, CaptureResult>(c => c.Single().ReconcileAsync(Ct));
+        db.RunAsync<IEnumerable<IExternalChangeCapture>, CaptureResult>(c => c.First(x => x.StreamType == "payment").ReconcileAsync(Ct));
 
     private Task<decimal?> AmountInTableAsync(Guid id) =>
         db.ScalarAsync<decimal?>("SELECT amount FROM payments WHERE payment_id = @id", new { id = id.ToString() });
@@ -189,7 +189,7 @@ public sealed class PaymentsOnMySqlTests(MySqlFixture db)
         Assert.Equal(ChangeType.Imported, entry.ChangeType);
         Assert.Equal(EventSources.Import, entry.Source);
 
-        var again = await db.RunAsync<IEnumerable<IExternalChangeCapture>, CaptureResult>(c => c.Single().ImportBaselineAsync(Ct));
+        var again = await db.RunAsync<IEnumerable<IExternalChangeCapture>, CaptureResult>(c => c.First(x => x.StreamType == "payment").ImportBaselineAsync(Ct));
         Assert.Equal(0, again.Recorded);
     }
 }

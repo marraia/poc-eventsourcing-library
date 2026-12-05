@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { EventStoreBadge } from './EventStoreBadge'
 import { DEMO_CUSTOMER_ID, DEMO_USERS, useSession } from './session'
 
-export type Page = 'payments' | 'audit'
+export type Page = 'payments' | 'invoices' | 'audit'
 
 interface Props {
   page: Page
@@ -38,6 +38,8 @@ export function Header({ page, onNavigate }: Props) {
 
       <nav className="main-nav">
         <button className={page === 'payments' ? 'active' : ''} onClick={() => onNavigate('payments')}>Pagamentos</button>
+        <button className={page === 'invoices' ? 'active' : ''} onClick={() => onNavigate('invoices')}
+          title="Segunda tabela no mesmo event store (chave AUTO_INCREMENT)">Faturas</button>
         <button className={page === 'audit' ? 'active' : ''} onClick={() => onNavigate('audit')}>Auditoria do cliente</button>
       </nav>
 

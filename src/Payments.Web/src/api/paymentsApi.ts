@@ -1,6 +1,7 @@
 import { request } from './client'
 import type {
-  AmendInput, AuditFilters, AuditTrail, CaptureResult, CommandResult, DeletedPayment, EventStoreStatus, Payment,
+  AmendInput, AuditFilters, AuditTrail, CaptureResult, CommandResult, DeletedPayment, EventStoreStatus, Invoice,
+  InvoiceCommandResult, InvoiceHistory, Payment,
   PaymentComparison, PaymentHistory, PaymentInput, RawEvent,
 } from './types'
 
@@ -41,7 +42,19 @@ export function createPaymentsApi(userId: string) {
       return get<AuditTrail>(`/customers/${customerId}/payments/audit?${query}`)
     },
 
-    // Legado: captura do que foi gravado direto na tabela payments
+    // Faturas: segunda tabela no mesmo event store (id numérico gerado pelo AUTO_INCREMENT)
+    invoices: {
+      list: (customerId: string) => get<Invoice[]>(`/customers/${customerId}/invoices?includeDeleted=true`),
+      history: (invoiceId: number) => get<InvoiceHistory>(`/invoices/${invoiceId}/history`),
+      issue: (customerId: string, total: number, dueDate: string) =>
+        post<InvoiceCommandResult>(`/customers/${customerId}/invoices`, { total, dueDate }),
+      amend: (invoiceId: number, total: number, dueDate: string, reason: string | null, expectedVersion: number) =>
+        put<InvoiceCommandResult>(`/invoices/${invoiceId}`, { total, dueDate, reason, expectedVersion }),
+      action: (invoiceId: number, action: 'pay' | 'cancel' | 'delete' | 'restore', reason: string | null, expectedVersion: number) =>
+        post<InvoiceCommandResult>(`/invoices/${invoiceId}/${action}`, { reason, expectedVersion }),
+    },
+
+    // Legado: captura do que foi gravado direto nas tabelas (payments e invoices)
     reconcile: () => post<CaptureResult>('/admin/legacy/reconcile', {}),
 
     // Demo: SQL direto na tabela payments, sem evento (como um processo legado faria)

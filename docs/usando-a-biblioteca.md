@@ -164,13 +164,68 @@ Esses eventos aparecem com origem `legacy` e autor `legacy-system`. Limitações
 duas mudanças do legado no mesmo intervalo viram uma só; a hora é a da detecção; não há autor real nem motivo.
 Em produção no Cloud SQL, a captura pode trocar para Google Datastream sem mudar os eventos.
 
+## 7.1 Mais de uma tabela: as faturas
+
+A POC tem uma **segunda tabela legada**, `invoices` (script `docker/mysql/init/02-legacy-invoices.sql`), para mostrar
+como acrescentar tabelas ao mesmo event store. Ela é diferente de `payments` de propósito:
+
+| | `payments` | `invoices` |
+|---|---|---|
+| Chave | `CHAR(36)` (GUID gerado pela aplicação) | `BIGINT AUTO_INCREMENT` (gerado pelo banco) |
+| Tipo de estado (`TState`) | `PaymentState` | `InvoiceState` |
+| Nome no event store (`stream_type`) | `payment` | `invoice` |
+| Coluna fora do histórico, preservada na restauração | `cost_center` | `notes` |
+
+**Registro:** um `AddEventJournal` por tabela, no mesmo `AddEventSourcing`
+(`src/Payments.Infrastructure/DependencyInjection.cs`):
+
+```csharp
+.AddEventJournal<PaymentState, Guid>("payment", j => j.Table("payments", ...).PartitionBy(x => x.CustomerId))
+.AddEventJournal<InvoiceState, long>("invoice", j => j                 // chave BIGINT AUTO_INCREMENT
+    .Table("invoices", t => t
+        .Key(x => x.InvoiceId, "invoice_id")
+        .Column(x => x.CustomerId, "customer_id")
+        .Column(x => x.Number, "number")
+        .Column(x => x.Total, "total")
+        .Column(x => x.DueDate, "due_date")
+        .Column(x => x.Status, "status"))
+    .PartitionBy(x => x.CustomerId))
+```
+
+**Chave AUTO_INCREMENT no comando:** o id só existe depois do `INSERT`. O repositório devolve o `LAST_INSERT_ID()` e o
+handler registra o evento com ele, **na mesma transação** (`src/Payments.Application/Invoices/InvoiceCommands.cs`):
+
+```csharp
+using var transaction = unitOfWork.Begin();
+var id = await invoices.InsertAsync(customerId, number, total, dueDate, ct);   // INSERT + LAST_INSERT_ID()
+await journal.RecordAsync(id, new InvoiceIssued(), cancellationToken: ct);    // IEventJournal<InvoiceState, long>
+transaction.Commit();
+```
+
+O resto é igual aos pagamentos: `SyncAsync` antes de alterar, evento antes do `DELETE`, `RestoreRowAsync` para recriar
+a linha **com o mesmo id**, e `IEventHistory<InvoiceState, long>` para o histórico.
+
+**No banco não aparece nenhuma tabela nova da biblioteca:** os eventos das faturas ficam nas mesmas `es_streams`,
+`es_events` e `es_outbox`, separados pela coluna `stream_type`. Carga inicial, reconciliação do legado e entrega para o
+outro banco valem para as duas tabelas.
+
+**Regras:** nome (`stream_type`), tabela e tipo de estado não podem se repetir entre journals; a biblioteca recusa na
+configuração. O nome fica gravado nos eventos: nunca mude depois de gravar.
+
+**Na tela:** menu **Faturas** (emitir, alterar, pagar, cancelar, excluir, restaurar e histórico de cada fatura).
+
+```sql
+SELECT stream_type, COUNT(*) FROM es_events GROUP BY stream_type;   -- payment e invoice no mesmo event store
+SELECT * FROM invoices;
+```
+
 ## 8. O que fica no banco
 
 A biblioteca cria **só as tabelas que o papel de cada banco exige**; nenhuma fica vazia sem uso.
 
 | Tabela | De quem | Para quê | Em qual banco |
 |---|---|---|---|
-| `payments` | do sistema (intocada) | estado atual | banco principal |
+| `payments`, `invoices` | do sistema (intocadas) | estado atual | banco principal |
 | `es_streams` | da biblioteca | versão atual, impressão digital e cópia de cada linha (conflito de versão, detecção do legado, restauração de excluídos) | banco principal: é gravada **na mesma transação** de `payments` |
 | `es_settings` | da biblioteca | marcadores internos (ex.: carga inicial concluída) | banco principal |
 | `es_events` | da biblioteca | os eventos: intenção, metadados e cópia da linha (append-only) | no banco do histórico: o principal (exemplo 1) ou o `eventstore` (exemplo 2) |
@@ -237,8 +292,8 @@ guardado**, decidido por configuração (seção 9).
 | Banco do histórico (`es_events`) | o mesmo banco principal | `es-outro-banco-eventstore`, porta 13309 |
 | Configuração | `EventStore:Mode = SameDatabase` | `EventStore:Mode = SeparateDatabase` + `ConnectionStrings:EventStore` |
 
-Nos dois exemplos o banco principal se chama `payments` e tem a mesma tabela `payments`, com os mesmos 4 pagamentos
-iniciais: é a "sua tabela de sempre". Para subir só um deles:
+Nos dois exemplos o banco principal se chama `payments` e tem as mesmas tabelas `payments` (4 pagamentos iniciais) e
+`invoices` (2 faturas iniciais): são as "suas tabelas de sempre". Para subir só um deles:
 
 ```bash
 docker compose up -d --build mesmo-banco-web    # só o exemplo 1

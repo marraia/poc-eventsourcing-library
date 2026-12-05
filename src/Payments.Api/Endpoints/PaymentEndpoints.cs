@@ -103,14 +103,26 @@ public static class PaymentEndpoints
 
     private static void MapLegacyRoutes(RouteGroupBuilder legacy)
     {
-        // Um IExternalChangeCapture por tabela mapeada com AddEventJournal; aqui só existe "payment".
+        // Um IExternalChangeCapture por tabela mapeada com AddEventJournal (aqui: payment e invoice). Roda em todas.
         legacy.MapPost("/import-baseline", async (IEnumerable<IExternalChangeCapture> captures, CancellationToken ct) =>
-                Results.Ok(await captures.Single(c => c.StreamType == "payment").ImportBaselineAsync(ct)))
-            .WithSummary("Carga inicial: cria o histórico (es-row-imported) das linhas de payments que ainda não têm");
+                Results.Ok(await RunAllAsync(captures, (c, t) => c.ImportBaselineAsync(t), ct)))
+            .WithSummary("Carga inicial: cria o histórico (es-row-imported) das linhas de payments e invoices que ainda não têm");
 
         legacy.MapPost("/reconcile", async (IEnumerable<IExternalChangeCapture> captures, CancellationToken ct) =>
-                Results.Ok(await captures.Single(c => c.StreamType == "payment").ReconcileAsync(ct)))
-            .WithSummary("Executa agora a reconciliação: registra no histórico o que foi alterado direto na tabela payments");
+                Results.Ok(await RunAllAsync(captures, (c, t) => c.ReconcileAsync(t), ct)))
+            .WithSummary("Executa agora a reconciliação: registra no histórico o que foi alterado direto nas tabelas payments e invoices");
+    }
+
+    private static async Task<CaptureResult> RunAllAsync(IEnumerable<IExternalChangeCapture> captures,
+        Func<IExternalChangeCapture, CancellationToken, Task<CaptureResult>> run, CancellationToken ct)
+    {
+        var total = new CaptureResult(0, 0, 0);
+        foreach (var capture in captures)
+        {
+            var r = await run(capture, ct);
+            total = new CaptureResult(total.Inspected + r.Inspected, total.Recorded + r.Recorded, total.Failed + r.Failed);
+        }
+        return total;
     }
 
     /// <summary>SQL direto na tabela payments, sem evento — como um processo legado. Só em Development.</summary>

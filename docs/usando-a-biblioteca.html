@@ -153,10 +153,11 @@
     <li><a href="#s5">5. Os comandos</a></li>
     <li><a href="#s6">6. As consultas</a></li>
     <li><a href="#s7">7. O que o legado faz direto no banco</a></li>
-    <li><a href="#s8">8. O que fica no banco</a></li>
-    <li><a href="#s9">9. Event store no mesmo banco ou em outro banco</a></li>
-    <li><a href="#s10">10. Os dois exemplos e os bancos de cada um</a></li>
-    <li><a href="#s11">11. Como experimentar</a></li>
+    <li><a href="#s8">7.1 Mais de uma tabela: as faturas</a></li>
+    <li><a href="#s9">8. O que fica no banco</a></li>
+    <li><a href="#s10">9. Event store no mesmo banco ou em outro banco</a></li>
+    <li><a href="#s11">10. Os dois exemplos e os bancos de cada um</a></li>
+    <li><a href="#s12">11. Como experimentar</a></li>
   </ol>
 </nav>
 <main>
@@ -281,11 +282,42 @@ transaction.Commit();</code></pre>
 <tr><td><code>DELETE FROM payments ...</code></td><td><code>es-row-deleted-externally</code></td><td>na próxima reconciliação</td></tr>
 </table>
 <p>Esses eventos aparecem com origem <code>legacy</code> e autor <code>legacy-system</code>. Limitações (da reconciliação, não do desenho): duas mudanças do legado no mesmo intervalo viram uma só; a hora é a da detecção; não há autor real nem motivo. Em produção no Cloud SQL, a captura pode trocar para Google Datastream sem mudar os eventos.</p>
-<h2 id="s8">8. O que fica no banco</h2>
+<h2 id="s8">7.1 Mais de uma tabela: as faturas</h2>
+<p>A POC tem uma <strong>segunda tabela legada</strong>, <code>invoices</code> (script <code>docker/mysql/init/02-legacy-invoices.sql</code>), para mostrar como acrescentar tabelas ao mesmo event store. Ela é diferente de <code>payments</code> de propósito:</p>
+<table>
+<tr><th></th><th><code>payments</code></th><th><code>invoices</code></th></tr>
+<tr><td>Chave</td><td><code>CHAR(36)</code> (GUID gerado pela aplicação)</td><td><code>BIGINT AUTO_INCREMENT</code> (gerado pelo banco)</td></tr>
+<tr><td>Tipo de estado (<code>TState</code>)</td><td><code>PaymentState</code></td><td><code>InvoiceState</code></td></tr>
+<tr><td>Nome no event store (<code>stream_type</code>)</td><td><code>payment</code></td><td><code>invoice</code></td></tr>
+<tr><td>Coluna fora do histórico, preservada na restauração</td><td><code>cost_center</code></td><td><code>notes</code></td></tr>
+</table>
+<p><strong>Registro:</strong> um <code>AddEventJournal</code> por tabela, no mesmo <code>AddEventSourcing</code> (<code>src/Payments.Infrastructure/DependencyInjection.cs</code>):</p>
+<pre><code>.AddEventJournal&lt;PaymentState, Guid&gt;("payment", j =&gt; j.Table("payments", ...).PartitionBy(x =&gt; x.CustomerId))
+.AddEventJournal&lt;InvoiceState, long&gt;("invoice", j =&gt; j                 // chave BIGINT AUTO_INCREMENT
+    .Table("invoices", t =&gt; t
+        .Key(x =&gt; x.InvoiceId, "invoice_id")
+        .Column(x =&gt; x.CustomerId, "customer_id")
+        .Column(x =&gt; x.Number, "number")
+        .Column(x =&gt; x.Total, "total")
+        .Column(x =&gt; x.DueDate, "due_date")
+        .Column(x =&gt; x.Status, "status"))
+    .PartitionBy(x =&gt; x.CustomerId))</code></pre>
+<p><strong>Chave AUTO_INCREMENT no comando:</strong> o id só existe depois do <code>INSERT</code>. O repositório devolve o <code>LAST_INSERT_ID()</code> e o handler registra o evento com ele, <strong>na mesma transação</strong> (<code>src/Payments.Application/Invoices/InvoiceCommands.cs</code>):</p>
+<pre><code>using var transaction = unitOfWork.Begin();
+var id = await invoices.InsertAsync(customerId, number, total, dueDate, ct);   // INSERT + LAST_INSERT_ID()
+await journal.RecordAsync(id, new InvoiceIssued(), cancellationToken: ct);    // IEventJournal&lt;InvoiceState, long&gt;
+transaction.Commit();</code></pre>
+<p>O resto é igual aos pagamentos: <code>SyncAsync</code> antes de alterar, evento antes do <code>DELETE</code>, <code>RestoreRowAsync</code> para recriar a linha <strong>com o mesmo id</strong>, e <code>IEventHistory&lt;InvoiceState, long&gt;</code> para o histórico.</p>
+<p><strong>No banco não aparece nenhuma tabela nova da biblioteca:</strong> os eventos das faturas ficam nas mesmas <code>es_streams</code>, <code>es_events</code> e <code>es_outbox</code>, separados pela coluna <code>stream_type</code>. Carga inicial, reconciliação do legado e entrega para o outro banco valem para as duas tabelas.</p>
+<p><strong>Regras:</strong> nome (<code>stream_type</code>), tabela e tipo de estado não podem se repetir entre journals; a biblioteca recusa na configuração. O nome fica gravado nos eventos: nunca mude depois de gravar.</p>
+<p><strong>Na tela:</strong> menu <strong>Faturas</strong> (emitir, alterar, pagar, cancelar, excluir, restaurar e histórico de cada fatura).</p>
+<pre><code>SELECT stream_type, COUNT(*) FROM es_events GROUP BY stream_type;   -- payment e invoice no mesmo event store
+SELECT * FROM invoices;</code></pre>
+<h2 id="s9">8. O que fica no banco</h2>
 <p>A biblioteca cria <strong>só as tabelas que o papel de cada banco exige</strong>; nenhuma fica vazia sem uso.</p>
 <table>
 <tr><th>Tabela</th><th>De quem</th><th>Para quê</th><th>Em qual banco</th></tr>
-<tr><td><code>payments</code></td><td>do sistema (intocada)</td><td>estado atual</td><td>banco principal</td></tr>
+<tr><td><code>payments</code>, <code>invoices</code></td><td>do sistema (intocadas)</td><td>estado atual</td><td>banco principal</td></tr>
 <tr><td><code>es_streams</code></td><td>da biblioteca</td><td>versão atual, impressão digital e cópia de cada linha (conflito de versão, detecção do legado, restauração de excluídos)</td><td>banco principal: é gravada <strong>na mesma transação</strong> de <code>payments</code></td></tr>
 <tr><td><code>es_settings</code></td><td>da biblioteca</td><td>marcadores internos (ex.: carga inicial concluída)</td><td>banco principal</td></tr>
 <tr><td><code>es_events</code></td><td>da biblioteca</td><td>os eventos: intenção, metadados e cópia da linha (append-only)</td><td>no banco do histórico: o principal (exemplo 1) ou o <code>eventstore</code> (exemplo 2)</td></tr>
@@ -298,7 +330,7 @@ MySqlEventStoreSchema.GenerateScript(0, SchemaParts.SameDatabase);      // es_st
 // Exemplo 2: um script para cada banco
 MySqlEventStoreSchema.GenerateScript(0, SchemaParts.StateDatabase);     // banco principal: es_streams, es_settings, es_outbox
 MySqlEventStoreSchema.GenerateScript(0, SchemaParts.EventLogDatabase);  // eventstore: es_events</code></pre>
-<h2 id="s9">9. Event store no mesmo banco ou em outro banco</h2>
+<h2 id="s10">9. Event store no mesmo banco ou em outro banco</h2>
 <p>Onde os eventos ficam é <strong>decisão de quem implementa</strong>, por configuração. Os comandos (seção 5) e as consultas (seção 6) são <strong>os mesmos</strong> nas duas opções.</p>
 <pre><code>"EventStore": { "Mode": "SameDatabase" }          // padrão: es_events no banco da tabela payments
 "EventStore": { "Mode": "SeparateDatabase" }      // es_events em outro banco (ConnectionStrings:EventStore)</code></pre>
@@ -321,7 +353,7 @@ if (eventStore.IsSeparate)
 <li>altere ou exclua um pagamento: grava normalmente, e a etiqueta mostra <code>N na outbox</code> em vermelho, com o erro;</li>
 <li><code>docker start es-outro-banco-eventstore</code>: em poucos segundos a outbox esvazia e o histórico volta completo.</li>
 </ol>
-<h2 id="s10">10. Os dois exemplos e os bancos de cada um</h2>
+<h2 id="s11">10. Os dois exemplos e os bancos de cada um</h2>
 <p>O Docker sobe <strong>dois exemplos independentes</strong> da mesma aplicação. Cada um tem a <strong>sua API, o seu frontend e os seus bancos</strong>; nada é compartilhado entre eles. O código é o mesmo: a única diferença é <strong>onde o histórico (os eventos) é guardado</strong>, decidido por configuração (seção 9).</p>
 <table>
 <tr><th></th><th><strong>Exemplo 1: histórico no mesmo banco</strong></th><th><strong>Exemplo 2: histórico em outro banco</strong></th></tr>
@@ -331,7 +363,7 @@ if (eventStore.IsSeparate)
 <tr><td>Banco do histórico (<code>es_events</code>)</td><td>o mesmo banco principal</td><td><code>es-outro-banco-eventstore</code>, porta 13309</td></tr>
 <tr><td>Configuração</td><td><code>EventStore:Mode = SameDatabase</code></td><td><code>EventStore:Mode = SeparateDatabase</code> + <code>ConnectionStrings:EventStore</code></td></tr>
 </table>
-<p>Nos dois exemplos o banco principal se chama <code>payments</code> e tem a mesma tabela <code>payments</code>, com os mesmos 4 pagamentos iniciais: é a "sua tabela de sempre". Para subir só um deles:</p>
+<p>Nos dois exemplos o banco principal se chama <code>payments</code> e tem as mesmas tabelas <code>payments</code> (4 pagamentos iniciais) e <code>invoices</code> (2 faturas iniciais): são as "suas tabelas de sempre". Para subir só um deles:</p>
 <pre><code>docker compose up -d --build mesmo-banco-web    # só o exemplo 1
 docker compose up -d --build outro-banco-web    # só o exemplo 2</code></pre>
 <h3>Exemplo 1: tudo no mesmo banco</h3>
@@ -397,7 +429,7 @@ ORDER BY position;</code></pre>
 <pre><code>dotnet run --project src/Payments.Api --launch-profile http               # exemplo 1 (porta 5098)
 dotnet run --project src/Payments.Api --launch-profile http-outro-banco   # exemplo 2 (porta 5099)</code></pre>
 <p>O perfil <code>http-outro-banco</code> só troca três configurações: <code>EventStore__Mode</code>, <code>ConnectionStrings__Payments</code> e <code>ConnectionStrings__EventStore</code>.</p>
-<h2 id="s11">11. Como experimentar</h2>
+<h2 id="s12">11. Como experimentar</h2>
 <pre><code>git clone --recurse-submodules https://github.com/marraia/poc-eventsourcing-library.git
 cd poc-eventsourcing-library
 docker compose up -d --build</code></pre>

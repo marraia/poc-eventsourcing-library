@@ -10,7 +10,7 @@ using Testcontainers.MySql;
 namespace Payments.IntegrationTests;
 
 /// <summary>
-/// Um MySQL 8.4 real (Testcontainers), com a tabela legada payments criada pelo MESMO script do docker-compose.
+/// Um MySQL 8.4 real (Testcontainers), com a tabelas legadas (payments e invoices) criadas pelos MESMOS scripts do docker-compose.
 /// As tabelas do event store (es_*) são criadas pela Marraia.EventSourcing no startup. Exige Docker rodando.
 /// </summary>
 public sealed class MySqlFixture : IAsyncLifetime
@@ -30,7 +30,8 @@ public sealed class MySqlFixture : IAsyncLifetime
         ConnectionString = _container.GetConnectionString().TrimEnd(';') + ";SslMode=Disabled;AllowPublicKeyRetrieval=True";
 
         await using (var connection = new MySqlConnection(ConnectionString))
-            await connection.ExecuteAsync(await File.ReadAllTextAsync(LegacyInitScript()));
+            foreach (var script in LegacyInitScripts())
+                await connection.ExecuteAsync(await File.ReadAllTextAsync(script));
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -78,13 +79,14 @@ public sealed class MySqlFixture : IAsyncLifetime
         return await connection.ExecuteScalarAsync<T>(sql, args);
     }
 
-    private static string LegacyInitScript()
+    private static IEnumerable<string> LegacyInitScripts()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Payments.slnx")))
             dir = dir.Parent;
-        return Path.Combine(dir?.FullName ?? throw new InvalidOperationException("Raiz do repositório não encontrada."),
-            "docker", "mysql", "init", "01-legacy-payments.sql");
+        var init = Path.Combine(dir?.FullName ?? throw new InvalidOperationException("Raiz do repositório não encontrada."),
+            "docker", "mysql", "init");
+        return Directory.GetFiles(init, "*.sql").Order(StringComparer.Ordinal);   // payments e invoices, como no docker-compose
     }
 }
 

@@ -125,6 +125,7 @@ O header `X-User-Id` identifica quem fez a operação. Na POC é um header; em p
 | Aba **Viagem no tempo** | um controle deslizante mostra o estado exato em qualquer versão | `?version=N` |
 | Aba **Comparar versões** | diff entre duas versões quaisquer, com os campos alterados destacados | `/compare` |
 | Aba **Eventos brutos** | as linhas da tabela `es_events` (da biblioteca): evento, metadados e cópia da linha | `/events` |
+| Página **Faturas** | segunda tabela no mesmo event store (`invoices`, chave `BIGINT AUTO_INCREMENT`): emitir, alterar, pagar, cancelar, excluir e restaurar com o mesmo id, com histórico | `/customers/{id}/invoices`, `/invoices/{id}/*` |
 | Página **Auditoria do cliente** | tudo o que aconteceu com os pagamentos do cliente (inclusive fora do sistema), com resumo e filtros | `/payments/audit` |
 
 ### Organização do frontend (React 19 + TypeScript + Vite, sem outras dependências)
@@ -241,7 +242,10 @@ Cada evento tem metadados (`occurredAt`, `performedBy`, `correlationId`, `source
 | GET | `/payments/{id}/compare?from=&to=` | diff entre duas versões quaisquer |
 | GET | `/payments/{id}/events` | eventos brutos, como gravados em `es_events` (`position` 0 = ainda na outbox) |
 | GET | `/event-store/status` | onde estão os eventos (mesmo banco ou outro) e quantos estão na outbox |
-| POST | `/admin/legacy/reconcile` | roda a reconciliação agora (o worker da biblioteca roda sozinho a cada 10s) |
+| GET/POST | `/customers/{customerId}/invoices` | lista (excluídas vêm do histórico) e emite faturas |
+| PUT/POST | `/invoices/{id}`, `/invoices/{id}/pay`, `/cancel`, `/delete`, `/restore` | comandos da fatura |
+| GET | `/invoices/{id}/history` | histórico da fatura com o diff de cada versão |
+| POST | `/admin/legacy/reconcile` | roda a reconciliação agora, em todas as tabelas (o worker da biblioteca roda sozinho a cada 10s) |
 | POST | `/admin/legacy/import-baseline` | carga inicial (idempotente; também roda na subida da API) |
 | POST | `/admin/legacy/simulate/...` | **só em Development:** SQL direto na tabela, como um processo legado |
 

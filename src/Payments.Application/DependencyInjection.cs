@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Payments.Application.Invoices;
 using Payments.Application.Payments.Commands;
 using Payments.Application.Payments.Queries;
 
@@ -20,6 +21,10 @@ public static class DependencyInjection
         services.AddScoped<GetCustomerAuditTrailHandler>();
         services.AddScoped<GetPaymentEventsHandler>();
         services.AddScoped<GetDeletedPaymentsHandler>();
+
+        // Segunda tabela no mesmo event store (journal "invoice").
+        services.AddScoped<InvoiceCommands>();
+        services.AddScoped<InvoiceQueries>();
 
         return services;
     }

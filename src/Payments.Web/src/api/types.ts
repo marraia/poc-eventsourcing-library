@@ -134,3 +134,40 @@ export interface EventStoreStatus {
   oldestPendingAt: string | null
   lastError: string | null
 }
+
+// ---- Faturas: segunda tabela no mesmo event store (chave BIGINT AUTO_INCREMENT)
+export type InvoiceStatus = 'Open' | 'Paid' | 'Cancelled'
+
+export interface Invoice {
+  invoiceId: number
+  customerId: string
+  number: string
+  total: number
+  dueDate: string
+  status: InvoiceStatus
+  version: number
+  isDeleted: boolean
+}
+
+export interface InvoiceHistoryEntry {
+  invoiceId: number
+  version: number
+  changeType: ChangeType
+  source: EventSource
+  occurredAt: string
+  performedBy: string
+  reason: string | null
+  eventType: string
+  changes: FieldChange[]
+}
+
+export interface InvoiceHistory {
+  invoiceId: number
+  current: Invoice
+  entries: InvoiceHistoryEntry[]
+}
+
+export interface InvoiceCommandResult {
+  invoiceId: number
+  version: number
+}
