@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Como a POC usa a Marraia.EventSourcing</title>
+<title>Como esta POC usa a Marraia.EventSourcing</title>
 <style>
   :root {
     --bg: #fbfaf7; --surface: #ffffff; --surface-2: #f3f1ec; --text: #1f2328; --muted: #5d636b;
@@ -154,7 +154,8 @@
     <li><a href="#s6">6. As consultas</a></li>
     <li><a href="#s7">7. O que o legado faz direto no banco</a></li>
     <li><a href="#s8">8. O que fica no banco</a></li>
-    <li><a href="#s9">9. Como experimentar</a></li>
+    <li><a href="#s9">9. Event store no mesmo banco ou em outro banco</a></li>
+    <li><a href="#s10">10. Como experimentar</a></li>
   </ol>
 </nav>
 <main>
@@ -286,14 +287,38 @@ transaction.Commit();</code></pre>
 <tr><td><code>es_events</code></td><td>da biblioteca</td><td>os eventos: intenção, metadados e cópia da linha (append-only)</td></tr>
 <tr><td><code>es_streams</code></td><td>da biblioteca</td><td>versão atual e impressão digital de cada linha (concorrência e detecção do legado)</td></tr>
 <tr><td><code>es_settings</code>, <code>es_schema_history</code></td><td>da biblioteca</td><td>marcadores (carga inicial) e versão do schema</td></tr>
-<tr><td><code>es_outbox</code>, <code>es_checkpoints</code>, <code>es_subject_keys</code></td><td>da biblioteca</td><td>reservadas para outbox, projeções e LGPD (fases seguintes)</td></tr>
+<tr><td><code>es_outbox</code></td><td>da biblioteca</td><td>eventos a caminho do event store em outro banco (só no modo outro banco)</td></tr>
+<tr><td><code>es_checkpoints</code>, <code>es_subject_keys</code></td><td>da biblioteca</td><td>reservadas para projeções e LGPD (fases seguintes)</td></tr>
 </table>
 <p>Em produção, o schema vai por GMUD: <code>SchemaMode.Validate</code> na aplicação e o script de <code>MySqlEventStoreSchema.GenerateScript()</code> anexado à mudança.</p>
-<h2 id="s9">9. Como experimentar</h2>
+<h2 id="s9">9. Event store no mesmo banco ou em outro banco</h2>
+<p>Onde os eventos ficam é <strong>decisão de quem implementa</strong>, por configuração. Os comandos (seção 5) e as consultas (seção 6) são <strong>os mesmos</strong> nas duas opções.</p>
+<pre><code>"EventStore": { "Mode": "SameDatabase" }          // padrão: es_events no banco da tabela payments
+"EventStore": { "Mode": "SeparateDatabase" }      // es_events em outro banco (ConnectionStrings:EventStore)</code></pre>
+<pre><code>// Payments.Infrastructure/DependencyInjection.cs
+if (eventStore.IsSeparate)
+    es.UseSeparateMySqlEventLog(eventStore.EventLogConnectionString!);</code></pre>
+<table>
+<tr><th></th><th>Mesmo banco (padrão)</th><th>Outro banco</th></tr>
+<tr><td>Na transação do comando</td><td><code>payments</code> + <code>es_streams</code> + <code>es_events</code></td><td><code>payments</code> + <code>es_streams</code> + <code>es_outbox</code></td></tr>
+<tr><td>Os eventos chegam a <code>es_events</code></td><td>na hora</td><td>em ~1 segundo (worker da biblioteca)</td></tr>
+<tr><td>O que a tela vê logo após gravar</td><td>o evento</td><td>o evento (as consultas incluem a outbox)</td></tr>
+<tr><td>Banco do histórico fora do ar</td><td>—</td><td>gravar continua funcionando; o histórico fica indisponível; nada se perde</td></tr>
+<tr><td>Restaurar excluído</td><td>funciona</td><td>funciona (a cópia da linha fica em <code>es_streams</code>, no banco da tabela)</td></tr>
+<tr><td>Quando escolher</td><td>a maioria dos sistemas</td><td>volume alto, ou para não pesar o banco principal</td></tr>
+</table>
+<p>No Docker, as duas rodam lado a lado: <strong>5174</strong> (mesmo banco) e <strong>5175</strong> (outro banco). A etiqueta <strong>Eventos:</strong> no topo da tela mostra qual é qual e, na 5175, quantos eventos estão na outbox. Na aba <strong>Eventos brutos</strong>, um evento ainda não entregue aparece como <strong>na outbox</strong>.</p>
+<p>Para ver a outbox em ação na 5175:</p>
+<ol>
+<li><code>docker stop eslib-eventstore</code>;</li>
+<li>altere ou exclua um pagamento: grava normalmente, e a etiqueta mostra <code>N na outbox</code> em vermelho, com o erro;</li>
+<li><code>docker start eslib-eventstore</code>: em poucos segundos a outbox esvazia e o histórico volta completo.</li>
+</ol>
+<h2 id="s10">10. Como experimentar</h2>
 <pre><code>git clone --recurse-submodules https://github.com/marraia/poc-eventsourcing-library.git
 cd poc-eventsourcing-library
 docker compose up -d --build</code></pre>
-<p>Abra http://localhost:5174 e:</p>
+<p>Abra http://localhost:5174 (event store no mesmo banco) ou http://localhost:5175 (event store em outro banco) e:</p>
 <ol>
 <li>veja os 4 pagamentos antigos com a etiqueta <strong>importado</strong> (carga inicial);</li>
 <li>inclua e altere um pagamento, trocando o usuário em <strong>Agindo como</strong>;</li>
@@ -302,7 +327,7 @@ docker compose up -d --build</code></pre>
 <li>abra as abas <strong>Histórico</strong>, <strong>Viagem no tempo</strong>, <strong>Comparar versões</strong> e <strong>Eventos brutos</strong>;</li>
 <li>abra a <strong>Auditoria do cliente</strong>.</li>
 </ol>
-<p>Para olhar o banco: <code>localhost:13307</code>, banco <code>payments</code>, usuário <code>payments</code>, senha <code>payments</code>.</p>
+<p>Para olhar os bancos: <code>localhost:13307</code> (bancos <code>payments</code> e <code>payments_split</code>, usuário <code>payments</code>, senha <code>payments</code>) e <code>localhost:13308</code> (banco <code>eventstore</code>, usuário <code>eventstore</code>, senha <code>eventstore</code>).</p>
   <footer>Versão Markdown: <code>usando-a-biblioteca.md</code></footer>
 </main>
 </div>

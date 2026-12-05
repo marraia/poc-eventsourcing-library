@@ -1,5 +1,6 @@
 using Marraia.EventSourcing.DependencyInjection;
 using Marraia.EventSourcing.MarraiaMySql;
+using Marraia.EventSourcing.MySql;
 using Marraia.EventSourcing.Relational;
 using Marraia.EventSourcing.Relational.Schema;
 using Marraia.MySql.Configurations;
@@ -24,6 +25,8 @@ public static class DependencyInjection
         var connectionString = configuration.GetConnectionString("Payments")
             ?? throw new InvalidOperationException("ConnectionStrings:Payments não configurada.");
         var legacy = configuration.GetSection("LegacyCapture");
+        var eventStore = EventStoreSettings.From(configuration);
+        services.AddSingleton(eventStore);
 
         // 1. Acesso a dados como nos sistemas existentes: Marraia.MySql (Dapper + Unit of Work).
         services.AddMySql(connectionString);
@@ -54,6 +57,12 @@ public static class DependencyInjection
                   if (legacy.GetValue("AutoImportBaseline", true))
                       j.ImportBaselineOnStartup();
               });
+            // 3. Onde ficam os eventos: decisão de quem implementa, por configuração (EventStore:Mode).
+            //    SameDatabase (padrão): es_events no mesmo banco de payments, na mesma transação.
+            //    SeparateDatabase: es_events em outro banco; aqui ficam só o controle e a outbox (entrega em segundos).
+            if (eventStore.IsSeparate)
+                es.UseSeparateMySqlEventLog(eventStore.EventLogConnectionString!);
+
             configureEventSourcing?.Invoke(es);
         });
 

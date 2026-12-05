@@ -16,6 +16,8 @@ RUN npm run build
 
 # nginx serve o build estático e repassa /api/* para o container da API (mesmo papel do proxy do Vite).
 FROM nginx:1.27-alpine AS runtime
-COPY src/Payments.Web/nginx.conf /etc/nginx/conf.d/default.conf
+# Template: a imagem do nginx troca ${API_UPSTREAM} pelo valor do ambiente ao subir (só variáveis definidas).
+ENV API_UPSTREAM=http://api:8080
+COPY src/Payments.Web/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

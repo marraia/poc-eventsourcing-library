@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { EventStoreBadge } from './EventStoreBadge'
 import { DEMO_CUSTOMER_ID, DEMO_USERS, useSession } from './session'
 
 export type Page = 'payments' | 'audit'
@@ -41,6 +42,7 @@ export function Header({ page, onNavigate }: Props) {
       </nav>
 
       <div className="session">
+        <EventStoreBadge />
         <label className="inline" title="Vai no header X-User-Id e fica gravado em metadata.performedBy">
           Agindo como
           <select value={userId} onChange={(e) => setUserId(e.target.value)}>

@@ -98,6 +98,8 @@ export interface AuditFilters {
 }
 
 export interface RawEvent {
+  /** Posição no event store; 0 = ainda na outbox, a caminho do event store em outro banco. */
+  position: number
   eventId: string
   streamId: string
   version: number
@@ -121,4 +123,14 @@ export interface CaptureResult {
   inspected: number
   recorded: number
   failed: number
+}
+
+/** GET /event-store/status — onde estão os eventos e quantos ainda estão na outbox. */
+export interface EventStoreStatus {
+  mode: 'same-database' | 'separate-database'
+  stateDatabase: string
+  eventLogDatabase: string
+  pendingInOutbox: number
+  oldestPendingAt: string | null
+  lastError: string | null
 }

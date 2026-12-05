@@ -74,6 +74,17 @@ input[type="range"] { flex: 1; accent-color: var(--accent); padding: 0; border: 
 .main-nav button:hover { background: var(--surface-2); color: var(--text); }
 .main-nav button.active { background: var(--accent-soft); color: var(--accent); }
 .session { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.store-badge {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted);
+  border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; background: var(--surface-2); white-space: nowrap;
+}
+.store-badge strong { color: var(--text); }
+.store-badge code { font-size: 11.5px; }
+.store-outbox { font-weight: 700; color: var(--ok); }
+.store-pending { border-color: var(--warn); }
+.store-pending .store-outbox { color: var(--warn); }
+.store-error { border-color: var(--bad); color: var(--bad); }
+.store-error .store-outbox { color: var(--bad); }
 .session .customer input { width: 300px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
 
 .split { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 16px; padding: 16px 20px; min-height: 0; }

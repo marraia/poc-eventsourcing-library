@@ -1,6 +1,6 @@
 import { request } from './client'
 import type {
-  AmendInput, AuditFilters, AuditTrail, CaptureResult, CommandResult, DeletedPayment, Payment,
+  AmendInput, AuditFilters, AuditTrail, CaptureResult, CommandResult, DeletedPayment, EventStoreStatus, Payment,
   PaymentComparison, PaymentHistory, PaymentInput, RawEvent,
 } from './types'
 
@@ -31,6 +31,7 @@ export function createPaymentsApi(userId: string) {
     compare: (paymentId: string, from: number, to: number) =>
       get<PaymentComparison>(`/payments/${paymentId}/compare?from=${from}&to=${to}`),
     events: (paymentId: string) => get<RawEvent[]>(`/payments/${paymentId}/events`),
+    eventStoreStatus: () => get<EventStoreStatus>('/event-store/status'),
     audit: (customerId: string, filters: AuditFilters) => {
       const query = new URLSearchParams()
       // Datas do filtro são dias no fuso do usuário; a API recebe instantes (ISO com offset/UTC).

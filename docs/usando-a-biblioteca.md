@@ -172,12 +172,48 @@ Em produção no Cloud SQL, a captura pode trocar para Google Datastream sem mud
 | `es_events` | da biblioteca | os eventos: intenção, metadados e cópia da linha (append-only) |
 | `es_streams` | da biblioteca | versão atual e impressão digital de cada linha (concorrência e detecção do legado) |
 | `es_settings`, `es_schema_history` | da biblioteca | marcadores (carga inicial) e versão do schema |
-| `es_outbox`, `es_checkpoints`, `es_subject_keys` | da biblioteca | reservadas para outbox, projeções e LGPD (fases seguintes) |
+| `es_outbox` | da biblioteca | eventos a caminho do event store em outro banco (só no modo outro banco) |
+| `es_checkpoints`, `es_subject_keys` | da biblioteca | reservadas para projeções e LGPD (fases seguintes) |
 
 Em produção, o schema vai por GMUD: `SchemaMode.Validate` na aplicação e o script de
 `MySqlEventStoreSchema.GenerateScript()` anexado à mudança.
 
-## 9. Como experimentar
+## 9. Event store no mesmo banco ou em outro banco
+
+Onde os eventos ficam é **decisão de quem implementa**, por configuração. Os comandos (seção 5) e as consultas (seção 6)
+são **os mesmos** nas duas opções.
+
+```json
+"EventStore": { "Mode": "SameDatabase" }          // padrão: es_events no banco da tabela payments
+"EventStore": { "Mode": "SeparateDatabase" }      // es_events em outro banco (ConnectionStrings:EventStore)
+```
+
+```csharp
+// Payments.Infrastructure/DependencyInjection.cs
+if (eventStore.IsSeparate)
+    es.UseSeparateMySqlEventLog(eventStore.EventLogConnectionString!);
+```
+
+| | Mesmo banco (padrão) | Outro banco |
+|---|---|---|
+| Na transação do comando | `payments` + `es_streams` + `es_events` | `payments` + `es_streams` + `es_outbox` |
+| Os eventos chegam a `es_events` | na hora | em ~1 segundo (worker da biblioteca) |
+| O que a tela vê logo após gravar | o evento | o evento (as consultas incluem a outbox) |
+| Banco do histórico fora do ar | — | gravar continua funcionando; o histórico fica indisponível; nada se perde |
+| Restaurar excluído | funciona | funciona (a cópia da linha fica em `es_streams`, no banco da tabela) |
+| Quando escolher | a maioria dos sistemas | volume alto, ou para não pesar o banco principal |
+
+No Docker, as duas rodam lado a lado: **5174** (mesmo banco) e **5175** (outro banco). A etiqueta **Eventos:** no topo
+da tela mostra qual é qual e, na 5175, quantos eventos estão na outbox. Na aba **Eventos brutos**, um evento ainda não
+entregue aparece como **na outbox**.
+
+Para ver a outbox em ação na 5175:
+
+1. `docker stop eslib-eventstore`;
+2. altere ou exclua um pagamento: grava normalmente, e a etiqueta mostra `N na outbox` em vermelho, com o erro;
+3. `docker start eslib-eventstore`: em poucos segundos a outbox esvazia e o histórico volta completo.
+
+## 10. Como experimentar
 
 ```bash
 git clone --recurse-submodules https://github.com/marraia/poc-eventsourcing-library.git
@@ -185,7 +221,7 @@ cd poc-eventsourcing-library
 docker compose up -d --build
 ```
 
-Abra http://localhost:5174 e:
+Abra http://localhost:5174 (event store no mesmo banco) ou http://localhost:5175 (event store em outro banco) e:
 
 1. veja os 4 pagamentos antigos com a etiqueta **importado** (carga inicial);
 2. inclua e altere um pagamento, trocando o usuário em **Agindo como**;
@@ -194,4 +230,5 @@ Abra http://localhost:5174 e:
 5. abra as abas **Histórico**, **Viagem no tempo**, **Comparar versões** e **Eventos brutos**;
 6. abra a **Auditoria do cliente**.
 
-Para olhar o banco: `localhost:13307`, banco `payments`, usuário `payments`, senha `payments`.
+Para olhar os bancos: `localhost:13307` (bancos `payments` e `payments_split`, usuário `payments`, senha `payments`) e
+`localhost:13308` (banco `eventstore`, usuário `eventstore`, senha `eventstore`).

@@ -33,18 +33,37 @@ docker compose up -d --build
 
 Se já clonou sem o submódulo: `git submodule update --init`. Para atualizar a biblioteca: `git submodule update --remote`.
 
-As portas são diferentes das da POC original, para as duas poderem rodar ao mesmo tempo:
+Sobem **duas variantes da mesma API**, lado a lado, para comparar onde o histórico (event store) fica.
+O código é o mesmo; muda só a configuração `EventStore:Mode`:
 
-| Serviço | Endereço |
-|---|---|
-| Frontend | http://localhost:5174 |
-| API (Scalar) | http://localhost:5098/scalar |
-| MySQL | `localhost:13307`, banco `payments`, usuário `payments` / senha `payments` |
+| | **Event store no mesmo banco** (padrão) | **Event store em outro banco** (outbox) |
+|---|---|---|
+| Frontend | http://localhost:5174 | http://localhost:5175 |
+| API (Scalar) | http://localhost:5098/scalar | http://localhost:5099/scalar |
+| Tabela `payments` | `eslib-mysql`, banco `payments` | `eslib-mysql`, banco `payments_split` |
+| Controle e outbox (`es_streams`, `es_outbox`) | `eslib-mysql`, banco `payments` | `eslib-mysql`, banco `payments_split` |
+| Eventos (`es_events`) | `eslib-mysql`, banco `payments` | **`eslib-eventstore`**, banco `eventstore` |
+| `EventStore:Mode` | `SameDatabase` | `SeparateDatabase` + `ConnectionStrings:EventStore` |
+
+| Banco | Endereço | Usuário / senha |
+|---|---|---|
+| MySQL da aplicação (`eslib-mysql`) | `localhost:13307`, bancos `payments` e `payments_split` | `payments` / `payments` |
+| MySQL do event store (`eslib-eventstore`) | `localhost:13308`, banco `eventstore` | `eventstore` / `eventstore` |
+
+No topo da tela, a etiqueta **Eventos:** mostra em qual banco os eventos estão e, na variante com outro banco,
+quantos ainda estão na outbox. As portas são diferentes das da POC original, para as duas poderem rodar ao mesmo tempo.
+
+**Para ver a outbox em ação (porta 5175):** `docker stop eslib-eventstore`, faça alterações na tela (gravam normalmente;
+a etiqueta mostra os eventos esperando na outbox; o histórico fica indisponível), `docker start eslib-eventstore`
+(em poucos segundos a outbox esvazia e o histórico volta completo).
 
 Para parar: `docker compose down`. Para apagar também os dados: `docker compose down -v`.
 
 Na primeira subida, o MySQL roda [`docker/mysql/init/01-legacy-payments.sql`](docker/mysql/init/01-legacy-payments.sql),
-que cria a tabela `payments` **simulando a tabela legada** (com 4 pagamentos do cliente `22222222-...`).
+que cria a tabela `payments` **simulando a tabela legada** (com 4 pagamentos do cliente `22222222-...`),
+e [`02-separate-mode-database.sql`](docker/mysql/init/02-separate-mode-database.sql), que cria a mesma tabela no banco
+`payments_split` (para a variante com o event store em outro banco). Se o volume já existia de antes, rode o 02 à mão:
+`docker exec -i eslib-mysql mysql -uroot -proot < docker/mysql/init/02-separate-mode-database.sql`.
 Na subida da API, a biblioteca cria as tabelas `es_*` e faz a **carga inicial**: cada linha existente vira um evento `es-row-imported`.
 
 No Docker, o frontend é servido por um **nginx**, que repassa `/api/*` para o container da API,
@@ -219,7 +238,8 @@ Cada evento tem metadados (`occurredAt`, `performedBy`, `correlationId`, `source
 | POST | `/payments/{id}/restore` | restaura: evento + recria a linha a partir do histórico |
 | GET | `/payments/{id}/history` | cada versão: tipo, quem, quando, motivo e campos alterados (de → para) |
 | GET | `/payments/{id}/compare?from=&to=` | diff entre duas versões quaisquer |
-| GET | `/payments/{id}/events` | eventos brutos, como gravados em `es_events` |
+| GET | `/payments/{id}/events` | eventos brutos, como gravados em `es_events` (`position` 0 = ainda na outbox) |
+| GET | `/event-store/status` | onde estão os eventos (mesmo banco ou outro) e quantos estão na outbox |
 | POST | `/admin/legacy/reconcile` | roda a reconciliação agora (o worker da biblioteca roda sozinho a cada 10s) |
 | POST | `/admin/legacy/import-baseline` | carga inicial (idempotente; também roda na subida da API) |
 | POST | `/admin/legacy/simulate/...` | **só em Development:** SQL direto na tabela, como um processo legado |
@@ -229,6 +249,9 @@ Cada evento tem metadados (`occurredAt`, `performedBy`, `correlationId`, `source
 - **Histórico de eventos, não Event Sourcing estrito.** A tabela `payments` é a fonte da verdade do estado; os eventos são
   a fonte da verdade do histórico. É a troca consciente para não mudar uma tabela da qual vários processos dependem.
 - **Tabela e evento na mesma transação** (`UseMarraiaMySql`): ou grava os dois, ou nenhum. Sem *dual write*.
+- **Onde fica o event store é configuração** (`EventStore:Mode`): no mesmo banco (padrão) ou em outro banco
+  (`UseSeparateMySqlEventLog`), com outbox na mesma transação e entrega em ~1 s. O código dos comandos e das consultas
+  não muda. Ver [ADR-0002 da biblioteca](https://github.com/marraia/marraia-eventsourcing/blob/main/docs/adr/0002-eventos-no-mesmo-banco-ou-em-outro.md).
 - **A API nunca sobrescreve o legado sem registrar.** `SyncAsync` antes de cada comando registra a mudança do legado,
   numa transação própria (fica no histórico mesmo se o comando der 409). Quem estava na versão antiga recebe 409.
 - **Concorrência otimista sem coluna de versão em `payments`:** a versão fica em `es_streams`.

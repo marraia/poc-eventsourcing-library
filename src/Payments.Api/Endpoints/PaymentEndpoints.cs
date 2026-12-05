@@ -1,4 +1,6 @@
 using Marraia.EventSourcing.Journal;
+using Marraia.EventSourcing.Relational.EventLog;
+using Payments.Infrastructure;
 using Payments.Application.Payments.Commands;
 using Payments.Application.Payments.History;
 using Payments.Application.Payments.Queries;
@@ -13,6 +15,15 @@ public static class PaymentEndpoints
         MapCustomerRoutes(app.MapGroup("/customers/{customerId:guid}").WithTags("Clientes"));
         MapPaymentRoutes(app.MapGroup("/payments/{paymentId:guid}").WithTags("Pagamentos"));
         MapLegacyRoutes(app.MapGroup("/admin/legacy").WithTags("Legado (tabela payments)"));
+        app.MapGet("/event-store/status", async (EventStoreSettings settings, IEventLogStatus status, CancellationToken ct) =>
+            {
+                var s = await status.GetAsync(ct);
+                return Results.Ok(new EventStoreStatusResponse(
+                    settings.IsSeparate ? "separate-database" : "same-database",
+                    settings.StateDatabase, settings.EventLogDatabase, s.Pending, s.OldestPendingAt, s.LastError));
+            })
+            .WithTags("Event store")
+            .WithSummary("Onde estão os eventos (mesmo banco ou outro) e quantos ainda estão na outbox");
         if (includeDemoRoutes)
             MapLegacySimulationRoutes(app.MapGroup("/admin/legacy/simulate").WithTags("Demo: simular processo legado"));
         return app;
@@ -121,6 +132,10 @@ public static class PaymentEndpoints
             .WithSummary("INSERT INTO payments ... direto no banco (sem evento)");
     }
 }
+
+/// <summary>Situação do event store para a tela e o monitoramento.</summary>
+public sealed record EventStoreStatusResponse(
+    string Mode, string StateDatabase, string EventLogDatabase, long PendingInOutbox, DateTimeOffset? OldestPendingAt, string? LastError);
 
 public sealed record SimulateAmountRequest(decimal Amount);
 public sealed record SimulateInsertRequest(decimal Amount, string Description);

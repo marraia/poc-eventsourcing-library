@@ -6,8 +6,12 @@ namespace Payments.Application.Payments.Queries;
 
 public sealed record RawEventMetadata(DateTimeOffset OccurredAt, string PerformedBy, string CorrelationId, string Source);
 
-/// <summary>Evento exatamente como está gravado em es_events (payload e cópia da linha).</summary>
+/// <summary>
+/// Evento exatamente como está gravado (payload e cópia da linha). <c>Position</c> = 0: ainda na outbox, a caminho
+/// do event store em outro banco.
+/// </summary>
 public sealed record RawEventResponse(
+    long Position,
     Guid EventId,
     Guid StreamId,
     int Version,
@@ -23,7 +27,7 @@ public sealed class GetPaymentEventsHandler(IEventHistory<PaymentState, Guid> hi
     {
         var history = await PaymentHistoryMapping.LoadAsync(histories, paymentId, cancellationToken);
         return history.Events
-            .Select(e => new RawEventResponse(e.EventId, paymentId, (int)e.Version, e.EventType,
+            .Select(e => new RawEventResponse(e.Position, e.EventId, paymentId, (int)e.Version, e.EventType,
                 JsonDocument.Parse(e.RawData).RootElement.Clone(),
                 new RawEventMetadata(e.Metadata.OccurredAt, e.Metadata.PerformedBy, e.Metadata.CorrelationId, e.Metadata.Source),
                 e.RowImage))
