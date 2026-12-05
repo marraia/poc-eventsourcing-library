@@ -416,7 +416,12 @@ source         legacy
 | Quem acompanha as versões do MySQL | — | **Google** | vocês | comunidade Debezium |
 | Risco principal | granularidade | atraso de lote e custo por volume | manutenção da biblioteca | operar mais um componente |
 
-**Google Datastream (recomendado para produção no Cloud SQL).** O Datastream lê o binlog do Cloud SQL sem servidor
+> **Atualização (ADR-0006 da biblioteca):** decidido manter o Datastream **fora** da biblioteca. Se for preciso cada
+> alteração física do legado com a hora real, ela vai para o **BigQuery** (Cloud SQL → Datastream → BigQuery, com
+> views), como processo à parte; a reconciliação continua sendo a captura da aplicação. Nenhuma captura pelo binlog
+> traz quem nem por quê. O texto abaixo é o desenho original, mantido como registro. [ADR-0006](https://github.com/marraia/marraia-eventsourcing/blob/main/docs/adr/0006-datastream-fora-da-biblioteca.md)
+
+**Google Datastream (desenho original, substituído pelo ADR-0006).** O Datastream lê o binlog do Cloud SQL sem servidor
 para vocês manterem e grava as mudanças em arquivos no **Cloud Storage**. Uma notificação de "arquivo novo" vai para o
 **Pub/Sub**, e um consumidor nosso lê o arquivo e gera os mesmos eventos "fora do sistema", com a **hora real** de cada
 alteração. A reconciliação continua como rede de segurança (por exemplo, uma vez por dia).
@@ -459,7 +464,7 @@ e a tabela ficam no mesmo MySQL, e tudo o que vem de fora (legado) entra no hist
 ## 10. Limites desta POC e próximos passos
 
 - **Granularidade do legado.** A reconciliação agrupa alterações do mesmo ciclo e registra a hora da detecção.
-  Para cada alteração com hora real, trocar por Google Datastream (seção 9).
+  Para cada alteração com hora real: Datastream → BigQuery, fora da aplicação (ADR-0006 da biblioteca).
 - **Auditoria de clientes muito grandes.** A auditoria lê todos os eventos do cliente. Acima de muitos milhares,
   vale uma projeção de auditoria (tabela `payment_changes` atualizada a cada evento).
 - **Imutabilidade no banco.** Em produção, o usuário da aplicação deve ter só `SELECT`/`INSERT` em `payment_events`.

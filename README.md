@@ -269,7 +269,7 @@ Cada evento tem metadados (`occurredAt`, `performedBy`, `correlationId`, `source
 
 ## Próximos passos para produção
 
-- **Captura do legado em produção:** avaliar Google Datastream → Cloud Storage → Pub/Sub (ver a seção 9 da documentação), mantendo a reconciliação como rede de segurança.
+- **Detalhe físico do legado em produção:** se for preciso cada alteração com a hora real, Cloud SQL → Google Datastream → BigQuery, como processo à parte, fora da biblioteca ([ADR-0006](https://github.com/marraia/marraia-eventsourcing/blob/main/docs/adr/0006-datastream-fora-da-biblioteca.md)). A reconciliação continua sendo a captura da biblioteca.
 - **Schema por GMUD:** trocar `SchemaMode.Auto` por `Validate` e aplicar o script gerado por `MySqlEventStoreSchema.GenerateScript()`.
 - **Permissões:** o usuário da aplicação com só `INSERT`/`SELECT` em `es_events` (append-only também no banco).
 - **Biblioteca pelo NuGet** em vez do submódulo, quando a v1 for publicada.

@@ -162,7 +162,9 @@ A POC converte o `EntityHistory<PaymentState>` da biblioteca para os contratos q
 
 Esses eventos aparecem com origem `legacy` e autor `legacy-system`. Limitações (da reconciliação, não do desenho):
 duas mudanças do legado no mesmo intervalo viram uma só; a hora é a da detecção; não há autor real nem motivo.
-Em produção no Cloud SQL, a captura pode trocar para Google Datastream sem mudar os eventos.
+O Google Datastream **não** entra na biblioteca: se o negócio precisar de cada alteração física do legado com a hora
+real, isso vem de um processo à parte (Cloud SQL → Datastream → BigQuery, com views de versões e exclusões), e a
+reconciliação continua aqui. Nenhuma captura pelo binlog traz quem nem por quê. Decisão: [ADR-0006](https://github.com/marraia/marraia-eventsourcing/blob/main/docs/adr/0006-datastream-fora-da-biblioteca.md).
 
 **Custo em tabelas grandes.** Cada ciclo verifica a tabela inteira e registra todas as mudanças no mesmo ciclo, lendo
 em blocos pela chave e comparando no banco com índice. Só uma instância da API reconcilia cada tabela por vez, e as

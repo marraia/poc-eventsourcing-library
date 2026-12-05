@@ -343,7 +343,7 @@ public interface IEventStore
 | **Tabela existente:** escrita + `row_image` | `JSON_OBJECT` com todas as colunas | `row_to_json` | documento inteiro |
 | **Tabela existente:** `row_hash` | `MD5(CONCAT_WS('\|', ...))` gerado do mapeamento, **calculado pelo banco** | `md5(concat_ws(...))` | na aplicação (JSON canônico RFC 8785 + SHA-256) |
 | **Tabela existente:** lock da linha | `FOR UPDATE` | `FOR UPDATE` | filtro de versão ou hash |
-| **Tabela existente:** captura externa | reconciliação (v1); Datastream (v2) | reconciliação (v1); logical replication (v2) | change streams (v2) |
+| **Tabela existente:** captura externa | reconciliação (v1); Datastream fica fora da biblioteca (ADR-0006) | reconciliação (v1); logical replication (v2) | change streams (v2) |
 | Fase | **MVP** (os dois modos) | **v1** (os dois modos) | **v2** (do zero primeiro) |
 
 Projeções assíncronas relacionais exigem transações de append curtas (a lib aplica timeout de comando) e `GapTimeout`

@@ -429,7 +429,7 @@ public sealed class RevenueByDayProjection : IRelationalAsyncProjection
 <tr><td><strong>Tabela existente:</strong> escrita + <code>row_image</code></td><td><code>JSON_OBJECT</code> com todas as colunas</td><td><code>row_to_json</code></td><td>documento inteiro</td></tr>
 <tr><td><strong>Tabela existente:</strong> <code>row_hash</code></td><td>`MD5(CONCAT_WS('\</td><td>', ...))` gerado do mapeamento, <strong>calculado pelo banco</strong></td><td><code>md5(concat_ws(...))</code></td><td>na aplicação (JSON canônico RFC 8785 + SHA-256)</td></tr>
 <tr><td><strong>Tabela existente:</strong> lock da linha</td><td><code>FOR UPDATE</code></td><td><code>FOR UPDATE</code></td><td>filtro de versão ou hash</td></tr>
-<tr><td><strong>Tabela existente:</strong> captura externa</td><td>reconciliação (v1); Datastream (v2)</td><td>reconciliação (v1); logical replication (v2)</td><td>change streams (v2)</td></tr>
+<tr><td><strong>Tabela existente:</strong> captura externa</td><td>reconciliação (v1); Datastream fica fora da biblioteca (ADR-0006)</td><td>reconciliação (v1); logical replication (v2)</td><td>change streams (v2)</td></tr>
 <tr><td>Fase</td><td><strong>MVP</strong> (os dois modos)</td><td><strong>v1</strong> (os dois modos)</td><td><strong>v2</strong> (do zero primeiro)</td></tr>
 </table>
 <p>Projeções assíncronas relacionais exigem transações de append curtas (a lib aplica timeout de comando) e <code>GapTimeout</code> maior que a transação mais longa possível.</p>
