@@ -7,11 +7,6 @@ WORKDIR /source
 COPY certs/ /usr/local/share/ca-certificates/extra/
 RUN update-ca-certificates
 
-# A biblioteca Marraia.EventSourcing vem como código-fonte (submódulo git em lib/), até ser publicada no NuGet.
-# Se a pasta estiver vazia, rode antes: git submodule update --init
-COPY lib/marraia-eventsourcing/ lib/marraia-eventsourcing/
-RUN test -f lib/marraia-eventsourcing/Marraia.EventSourcing.slnx ||     (echo "Biblioteca ausente em lib/marraia-eventsourcing. Rode: git submodule update --init"; exit 1)
-
 # Restore em camada separada: só é refeito quando algum .csproj muda.
 COPY nuget.config ./
 COPY src/Payments.Domain/Payments.Domain.csproj src/Payments.Domain/

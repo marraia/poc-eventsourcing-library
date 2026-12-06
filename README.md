@@ -26,16 +26,15 @@ Como a POC usa a biblioteca, passo a passo: [`docs/usando-a-biblioteca.md`](docs
 
 ### Tudo no Docker (recomendado)
 
-Pré-requisitos: Docker e git. A biblioteca vem como **submódulo git** em `lib/marraia-eventsourcing`
-(até ser publicada no NuGet), então clone com `--recurse-submodules`:
+Pré-requisitos: Docker e git. A biblioteca vem do NuGet.org (pacotes `Marraia.EventSourcing.*`, versão `0.1.0-alpha.1`):
 
 ```bash
-git clone --recurse-submodules https://github.com/marraia/poc-eventsourcing-library.git
+git clone https://github.com/marraia/poc-eventsourcing-library.git
 cd poc-eventsourcing-library
 docker compose up -d --build
 ```
 
-Se já clonou sem o submódulo: `git submodule update --init`. Para atualizar a biblioteca: `git submodule update --remote`.
+Para atualizar a biblioteca, troque a versão dos pacotes `Marraia.EventSourcing.*` nos `.csproj` (todos andam juntos, com a mesma versão).
 
 Sobem **dois exemplos independentes** da mesma aplicação. Cada um tem a **sua API, o seu frontend e os seus bancos**;
 nada é compartilhado. O código é o mesmo: muda só a configuração `EventStore:Mode`, que decide onde o histórico fica.
@@ -81,7 +80,6 @@ fazendo o mesmo papel do proxy do Vite.
 | `no matching manifest for windows/amd64` | Docker Desktop no modo *Windows containers* | clique com o botão direito no ícone do Docker → *Switch to Linux containers* |
 | `Additional property name is not allowed` | Compose v1 antigo (`docker-compose` com hífen) | use o Compose v2: `docker compose` (com espaço), que já vem com o Docker Desktop atual |
 | `port is already allocated` (5174, 5175, 5098, 5099, 13307, 13308 ou 13309) | outra aplicação usando a porta | pare a aplicação ou mude a porta da esquerda em `docker-compose.yml` (ex.: `"5175:80"`) |
-| `Biblioteca ausente em lib/marraia-eventsourcing` | clonado sem o submódulo | `git submodule update --init` |
 | `COPY failed: ... src/Payments.Domain/...: not found` | build rodado de dentro de `src/Payments.Api` | rode `docker compose up -d --build` **na raiz do repositório** |
 
 > Nos logs do build aparecem caminhos como `/source/src/Payments.Domain/...`. Isso é esperado:
@@ -155,8 +153,12 @@ Padrões que valem levar para o projeto real:
 
 ## Arquitetura (Clean Architecture)
 
+Cada camada referencia só o pacote da biblioteca de que precisa; o resto vem como dependência:
+`Payments.Domain` → `Marraia.EventSourcing.Abstractions` (sem banco nem ASP.NET Core), `Payments.Application` →
+`Marraia.EventSourcing`, `Payments.Infrastructure` → `Marraia.EventSourcing.MarraiaMySql`, `Payments.Api` →
+`Marraia.EventSourcing.AspNetCore`.
+
 ```
-lib/marraia-eventsourcing  A biblioteca (submódulo git), referenciada como projeto até sair no NuGet
 src/
   Payments.Domain          Eventos de domínio ([EventType]), PaymentDetails, PaymentRules (regras de negócio)
   Payments.Application     Casos de uso: grava a tabela + RecordAsync na mesma transação; consultas sobre o
@@ -282,7 +284,6 @@ Cada evento tem metadados (`occurredAt`, `performedBy`, `correlationId`, `source
 - **Detalhe físico do legado em produção:** se for preciso cada alteração com a hora real, Cloud SQL → Google Datastream → BigQuery, como processo à parte, fora da biblioteca ([ADR-0006](https://github.com/marraia/marraia-eventsourcing/blob/main/docs/adr/0006-datastream-fora-da-biblioteca.md)). A reconciliação continua sendo a captura da biblioteca.
 - **Schema por GMUD:** trocar `SchemaMode.Auto` por `Validate` e aplicar o script gerado por `MySqlEventStoreSchema.GenerateScript()`.
 - **Permissões:** o usuário da aplicação com só `INSERT`/`SELECT` em `es_events` (append-only também no banco).
-- **Biblioteca pelo NuGet** em vez do submódulo, quando a v1 for publicada.
 - **Projeção de auditoria** se um cliente tiver muitos milhares de eventos (hoje a auditoria lê todos os eventos do cliente).
 - **Outbox / RabbitMQ** para avisar outros sistemas sobre alterações (fora do escopo desta etapa).
 - **Autenticação**: tirar `performedBy` do token, e não de um header.

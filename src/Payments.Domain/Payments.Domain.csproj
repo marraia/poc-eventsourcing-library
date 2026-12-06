@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\lib\marraia-eventsourcing\src\Marraia.EventSourcing.Abstractions\Marraia.EventSourcing.Abstractions.csproj" />
+    <PackageReference Include="Marraia.EventSourcing.Abstractions" Version="0.1.0-alpha.1" />
   </ItemGroup>
 
 </Project>

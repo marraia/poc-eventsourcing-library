@@ -10,7 +10,7 @@
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.2" />
     <!-- Acesso a dados como nas aplicações existentes: Marraia.MySql (MySql.Data + Dapper + Unit of Work). -->
     <PackageReference Include="Marraia.MySql" Version="3.0.0" />
-    <ProjectReference Include="..\..\lib\marraia-eventsourcing\src\Marraia.EventSourcing.MarraiaMySql\Marraia.EventSourcing.MarraiaMySql.csproj" />
+    <PackageReference Include="Marraia.EventSourcing.MarraiaMySql" Version="0.1.0-alpha.1" />
   </ItemGroup>
 
   <PropertyGroup>

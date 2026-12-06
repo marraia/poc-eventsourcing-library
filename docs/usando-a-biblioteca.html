@@ -497,7 +497,7 @@ ORDER BY position;</code></pre>
 dotnet run --project src/Payments.Api --launch-profile http-outro-banco   # exemplo 2 (porta 5099)</code></pre>
 <p>O perfil <code>http-outro-banco</code> só troca três configurações: <code>EventStore__Mode</code>, <code>ConnectionStrings__Payments</code> e <code>ConnectionStrings__EventStore</code>.</p>
 <h2 id="s13">11. Como experimentar</h2>
-<pre><code>git clone --recurse-submodules https://github.com/marraia/poc-eventsourcing-library.git
+<pre><code>git clone https://github.com/marraia/poc-eventsourcing-library.git
 cd poc-eventsourcing-library
 docker compose up -d --build</code></pre>
 <p>Abra http://localhost:5174 (event store no mesmo banco) ou http://localhost:5175 (event store em outro banco) e:</p>

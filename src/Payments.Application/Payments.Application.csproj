@@ -2,7 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Payments.Domain\Payments.Domain.csproj" />
-    <ProjectReference Include="..\..\lib\marraia-eventsourcing\src\Marraia.EventSourcing\Marraia.EventSourcing.csproj" />
+    <PackageReference Include="Marraia.EventSourcing" Version="0.1.0-alpha.1" />
   </ItemGroup>
 
   <ItemGroup>

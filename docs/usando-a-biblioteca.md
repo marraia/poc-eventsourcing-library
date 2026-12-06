@@ -520,7 +520,7 @@ O perfil `http-outro-banco` só troca três configurações: `EventStore__Mode`,
 ## 11. Como experimentar
 
 ```bash
-git clone --recurse-submodules https://github.com/marraia/poc-eventsourcing-library.git
+git clone https://github.com/marraia/poc-eventsourcing-library.git
 cd poc-eventsourcing-library
 docker compose up -d --build
 ```
