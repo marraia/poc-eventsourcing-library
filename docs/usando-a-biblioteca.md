@@ -4,6 +4,10 @@ Este documento mostra, com o código real da POC, como um sistema que **já tem 
 histórico completo usando a biblioteca no modo **Histórico de eventos**, estilo B.
 É o mesmo caminho para qualquer outra tabela, de qualquer domínio.
 
+> **Não conhece Event Sourcing?** Antes deste guia, leia os
+> [Conceitos da biblioteca](https://github.com/marraia/marraia-eventsourcing/blob/main/docs/conceitos.md): o que é
+> Event Sourcing, o que é o Histórico de eventos e a diferença entre os dois, com um exemplo do zero.
+
 ## 1. O ponto de partida
 
 O sistema já existe e funciona assim:
