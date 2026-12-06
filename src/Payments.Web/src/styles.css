@@ -226,3 +226,14 @@ input[type="range"] { flex: 1; accent-color: var(--accent); padding: 0; border: 
 .legacy-box p { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
 .legacy-box .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .stat.s-legacy span { color: var(--bad); }
+
+/* Pedidos (modo Event Sourcing puro) */
+.nav-tag { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: var(--info-soft, #efe8fa); color: var(--info, #6b3fb5); margin-left: 4px; }
+.mode-note { font-size: 13px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; line-height: 1.45; }
+.mode-note strong { color: var(--text); }
+.link-button { font: inherit; border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.time-travel { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; }
+.time-travel input[type=range] { width: 180px; }
+table.lines { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 14px; }
+table.lines th, table.lines td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+table.lines tfoot td { border-bottom: 0; }

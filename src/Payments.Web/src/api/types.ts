@@ -171,3 +171,48 @@ export interface InvoiceCommandResult {
   invoiceId: number
   version: number
 }
+
+// ---- Pedidos: modo Event Sourcing puro (o estado vem dos eventos; orders_read é uma projeção)
+export type OrderStatus = 'Open' | 'Shipped' | 'Cancelled'
+
+export interface OrderLine {
+  sku: string
+  quantity: number
+  unitPrice: number
+  total: number
+}
+
+export interface Order {
+  orderId: string
+  customerId: string
+  description: string
+  status: OrderStatus
+  itemCount: number
+  total: number
+  version: number
+  isDeleted: boolean
+  lines: OrderLine[] | null
+}
+
+export interface OrderHistoryEntry {
+  version: number
+  changeType: ChangeType
+  source: EventSource
+  occurredAt: string
+  performedBy: string
+  reason: string | null
+  eventType: string
+  changes: FieldChange[]
+  data: string
+}
+
+export interface OrderHistory {
+  orderId: string
+  current: Order
+  entries: OrderHistoryEntry[]
+}
+
+export interface OrderCommandResult {
+  orderId: string
+  version: number
+}

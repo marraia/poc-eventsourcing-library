@@ -1,7 +1,7 @@
 import { request } from './client'
 import type {
   AmendInput, AuditFilters, AuditTrail, CaptureResult, CommandResult, DeletedPayment, EventStoreStatus, Invoice,
-  InvoiceCommandResult, InvoiceHistory, Payment,
+  InvoiceCommandResult, InvoiceHistory, Order, OrderCommandResult, OrderHistory, Payment,
   PaymentComparison, PaymentHistory, PaymentInput, RawEvent,
 } from './types'
 
@@ -52,6 +52,21 @@ export function createPaymentsApi(userId: string) {
         put<InvoiceCommandResult>(`/invoices/${invoiceId}`, { total, dueDate, reason, expectedVersion }),
       action: (invoiceId: number, action: 'pay' | 'cancel' | 'delete' | 'restore', reason: string | null, expectedVersion: number) =>
         post<InvoiceCommandResult>(`/invoices/${invoiceId}/${action}`, { reason, expectedVersion }),
+    },
+
+    // Pedidos: modo Event Sourcing puro (sem tabela de estado; a lista vem da projeção orders_read)
+    orders: {
+      list: (customerId: string) => get<Order[]>(`/customers/${customerId}/orders?includeDeleted=true`),
+      get: (orderId: string, version?: number) => get<Order>(`/orders/${orderId}${version ? `?version=${version}` : ''}`),
+      history: (orderId: string) => get<OrderHistory>(`/orders/${orderId}/history`),
+      place: (customerId: string, description: string) => post<OrderCommandResult>(`/customers/${customerId}/orders`, { description }),
+      addItem: (orderId: string, sku: string, quantity: number, unitPrice: number, expectedVersion: number) =>
+        post<OrderCommandResult>(`/orders/${orderId}/items`, { sku, quantity, unitPrice, expectedVersion }),
+      removeItem: (orderId: string, sku: string, reason: string | null, expectedVersion: number) =>
+        post<OrderCommandResult>(`/orders/${orderId}/items/remove`, { sku, reason, expectedVersion }),
+      action: (orderId: string, action: 'ship' | 'cancel' | 'delete' | 'restore', reason: string | null, expectedVersion: number) =>
+        post<OrderCommandResult>(`/orders/${orderId}/${action}`, { reason, expectedVersion }),
+      rebuildProjection: () => post<{ rebuilt: number }>('/admin/projections/orders/rebuild', {}),
     },
 
     // Legado: captura do que foi gravado direto nas tabelas (payments e invoices)

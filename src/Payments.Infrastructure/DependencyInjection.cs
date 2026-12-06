@@ -9,10 +9,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Payments.Application.Abstractions;
 using Payments.Application.Invoices;
 using Payments.Application.Payments;
+using Payments.Application.Orders;
+using Payments.Domain.Orders;
 using Payments.Domain.Payments.Events;
 using Payments.Infrastructure.Invoices;
 using Payments.Infrastructure.Legacy;
 using Payments.Infrastructure.MySql;
+using Payments.Infrastructure.Orders;
 using Payments.Infrastructure.Payments;
 
 namespace Payments.Infrastructure;
@@ -36,6 +39,7 @@ public static class DependencyInjection
         services.AddScoped<IPaymentsTable, PaymentsTable>();
         services.AddScoped<IInvoicesTable, InvoicesTable>();
         services.AddSingleton<LegacyProcessSimulator>(); // só para demonstração
+        services.AddScoped<IOrdersReadModel, OrdersReadModel>();
 
         // 2. Histórico de eventos das tabelas payments e invoices (Marraia.EventSourcing, modo Histórico de eventos).
         services.AddEventSourcing(es =>
@@ -77,7 +81,13 @@ public static class DependencyInjection
                       j.DetectExternalChanges(TimeSpan.FromSeconds(legacy.GetValue("IntervalSeconds", 10)));
                   if (legacy.GetValue("AutoImportBaseline", true))
                       j.ImportBaselineOnStartup();
-              });
+              })
+              // Pedidos: entidade NOVA, no modo Event Sourcing puro. Sem tabela de estado, sem RecordAsync, sem
+              // reconciliação: os eventos são a fonte da verdade e só a biblioteca grava. A tabela orders_read é uma
+              // projeção (lista por cliente), atualizada na mesma transação e reconstruível.
+              .AddEventSourced<Order, Guid>("order", s => s
+                  .PartitionBy(o => o.CustomerId)              // auditoria e excluídos por cliente
+                  .Project<OrdersReadProjection>());
             // 3. Onde ficam os eventos: decisão de quem implementa, por configuração (EventStore:Mode).
             //    SameDatabase (padrão): es_events no mesmo banco de payments, na mesma transação.
             //    SeparateDatabase: es_events em outro banco; aqui ficam só o controle e a outbox (entrega em segundos).

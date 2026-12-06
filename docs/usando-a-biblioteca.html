@@ -154,10 +154,11 @@
     <li><a href="#s6">6. As consultas</a></li>
     <li><a href="#s7">7. O que o legado faz direto no banco</a></li>
     <li><a href="#s8">7.1 Mais de uma tabela: as faturas</a></li>
-    <li><a href="#s9">8. O que fica no banco</a></li>
-    <li><a href="#s10">9. Event store no mesmo banco ou em outro banco</a></li>
-    <li><a href="#s11">10. Os dois exemplos e os bancos de cada um</a></li>
-    <li><a href="#s12">11. Como experimentar</a></li>
+    <li><a href="#s9">7.2 Pedidos: o modo Event Sourcing puro</a></li>
+    <li><a href="#s10">8. O que fica no banco</a></li>
+    <li><a href="#s11">9. Event store no mesmo banco ou em outro banco</a></li>
+    <li><a href="#s12">10. Os dois exemplos e os bancos de cada um</a></li>
+    <li><a href="#s13">11. Como experimentar</a></li>
   </ol>
 </nav>
 <main>
@@ -314,11 +315,73 @@ transaction.Commit();</code></pre>
 <p><strong>Na tela:</strong> menu <strong>Faturas</strong> (emitir, alterar, pagar, cancelar, excluir, restaurar e histórico de cada fatura).</p>
 <pre><code>SELECT stream_type, COUNT(*) FROM es_events GROUP BY stream_type;   -- payment e invoice no mesmo event store
 SELECT * FROM invoices;</code></pre>
-<h2 id="s9">8. O que fica no banco</h2>
+<h2 id="s9">7.2 Pedidos: o modo Event Sourcing puro</h2>
+<p>Pagamentos e faturas usam o modo <strong>Histórico de eventos</strong>, porque já existem numa tabela da qual outros processos dependem. <strong>Pedidos</strong> são uma entidade <strong>nova</strong>, então usam o outro modo da biblioteca, o <strong>Event Sourcing puro</strong>: não existe tabela <code>orders</code> com o estado. O pedido <strong>é</strong> a sequência dos seus eventos.</p>
+<table>
+<tr><th></th><th>Pagamentos e faturas (Histórico de eventos)</th><th>Pedidos (Event Sourcing puro)</th></tr>
+<tr><td>Registro</td><td><code>AddEventJournal&lt;PaymentState, Guid&gt;(...)</code></td><td><code>AddEventSourced&lt;Order, Guid&gt;(...)</code></td></tr>
+<tr><td>Onde está o estado atual</td><td>na tabela <code>payments</code> / <code>invoices</code></td><td><strong>nos eventos</strong> (reconstruído a cada leitura)</td></tr>
+<tr><td>Quem grava</td><td>o repositório do sistema + <code>RecordAsync</code></td><td>o <code>IAggregateRepository</code> da biblioteca</td></tr>
+<tr><td>Regras de negócio</td><td>nos handlers, como sempre</td><td>no agregado <code>Order</code> (<code>Raise</code> / <code>When</code>)</td></tr>
+<tr><td>O evento guarda</td><td>intenção + cópia da linha</td><td>só o fato (item, preço, motivo)</td></tr>
+<tr><td>Exclusão</td><td>DELETE físico + evento</td><td>só o evento <code>order-deleted</code></td></tr>
+<tr><td>Restaurar</td><td><code>RestoreRowAsync</code> recria a linha</td><td>o evento <code>order-restored</code></td></tr>
+<tr><td>Mudanças feitas direto no banco</td><td>detectadas (reconciliação)</td><td>não existem: só a biblioteca grava</td></tr>
+<tr><td>Lista por cliente</td><td><code>SELECT</code> na tabela</td><td>projeção <code>orders_read</code> (reconstruível)</td></tr>
+</table>
+<p><strong>O agregado</strong> (<code>src/Payments.Domain/Orders/Order.cs</code>): o comando valida e gera o evento; o <code>When</code> só aplica.</p>
+<pre><code>public sealed class Order : AggregateRoot&lt;Guid&gt;, IHasState&lt;OrderState&gt;
+{
+    private Order() { }   // a biblioteca usa para reconstruir o pedido a partir dos eventos
+
+    public void AddItem(string sku, int quantity, decimal unitPrice)
+    {
+        EnsureOpen("receber itens");                                   // regra
+        Raise(new OrderItemAdded(sku, quantity, unitPrice));          // fato
+    }
+
+    protected override void When(IDomainEvent e)
+    {
+        switch (e)
+        {
+            case OrderPlaced x: Id = x.OrderId; CustomerId = x.CustomerId; Status = OrderStatus.Open; break;
+            case OrderItemAdded x: _lines.Add(new OrderLine(x.Sku, x.Quantity, x.UnitPrice)); break;
+            // ...
+        }
+    }
+
+    public OrderState ToState() =&gt; ...;   // o que aparece no histórico e no diff
+}</code></pre>
+<p><strong>Registro</strong> (<code>src/Payments.Infrastructure/DependencyInjection.cs</code>), no mesmo <code>AddEventSourcing</code> dos journals:</p>
+<pre><code>.AddEventSourced&lt;Order, Guid&gt;("order", s =&gt; s
+    .PartitionBy(o =&gt; o.CustomerId)          // auditoria e excluídos por cliente
+    .Project&lt;OrdersReadProjection&gt;())        // tabela orders_read, na mesma transação dos eventos</code></pre>
+<p><strong>Os comandos</strong> (<code>src/Payments.Application/Orders/OrderUseCases.cs</code>): sem tabela, sem Unit of Work, sem <code>RecordAsync</code>.</p>
+<pre><code>var order = Order.Place(Guid.CreateVersion7(), customerId, description);
+await orders.CreateAsync(order, ct);                                               // evento order-placed, versão 1
+
+await orders.UpdateAsync(orderId, o =&gt; o.AddItem(sku, qty, price), expectedVersion, ct);   // 409 se a versão mudou</code></pre>
+<p>O <code>UpdateAsync</code> faz tudo numa transação: trava o pedido em <code>es_streams</code>, lê os eventos, reconstrói o <code>Order</code>, confere a versão, executa o método, grava os eventos novos e atualiza a projeção <code>orders_read</code>.</p>
+<p><strong>A projeção</strong> (<code>src/Payments.Infrastructure/Orders/OrdersReadProjection.cs</code>) grava a partir do estado do agregado (upsert; <code>DELETE</code> quando o pedido está excluído). Por isso é idempotente e pode ser reconstruída: <code>POST /admin/projections/orders/rebuild</code> (ou o link na tela) reescreve a tabela a partir dos eventos. A tabela é da aplicação (script <code>docker/mysql/init/03-orders-read-model.sql</code>), não da biblioteca.</p>
+<p><strong>Leitura:</strong></p>
+<table>
+<tr><th>Pergunta</th><th>De onde vem</th></tr>
+<tr><td>pedidos do cliente</td><td>projeção <code>orders_read</code> (excluídos: <code>IEventHistory.GetDeletedAsync</code>)</td></tr>
+<tr><td>o pedido agora</td><td><code>orders.FindAsync(id)</code>: reaplica todos os eventos</td></tr>
+<tr><td>o pedido na versão 3</td><td><code>orders.FindAtVersionAsync(id, 3)</code>: reaplica os eventos 1 a 3</td></tr>
+<tr><td>histórico, diff, auditoria</td><td><code>IEventHistory&lt;OrderState, Guid&gt;</code>, o mesmo de pagamentos e faturas</td></tr>
+</table>
+<p><strong>No banco:</strong> os eventos dos pedidos ficam nas mesmas <code>es_streams</code> e <code>es_events</code> (ou <code>es_outbox</code>), com <code>stream_type = 'order'</code>. Em <code>es_streams</code> o pedido não tem impressão digital nem cópia de linha (não há linha).</p>
+<p><strong>Com o histórico em outro banco (exemplo 2):</strong> funciona igual, mas aqui <strong>gravar e ler o pedido dependem do <code>eventstore</code> estar no ar</strong>, porque o estado vem dos eventos. Pagamentos e faturas continuam gravando sem ele.</p>
+<p><strong>Na tela:</strong> menu <strong>Pedidos ES</strong>: criar, adicionar e remover itens, enviar, cancelar, excluir, restaurar, o controle "Estado na versão" (viagem no tempo reconstruída dos eventos) e o JSON de cada evento gravado.</p>
+<pre><code>SELECT version, event_type, performed_by, data FROM es_events WHERE stream_type = 'order' ORDER BY stream_id, version;
+SELECT * FROM orders_read;   -- projeção: pode apagar e reconstruir</code></pre>
+<h2 id="s10">8. O que fica no banco</h2>
 <p>A biblioteca cria <strong>só as tabelas que o papel de cada banco exige</strong>; nenhuma fica vazia sem uso.</p>
 <table>
 <tr><th>Tabela</th><th>De quem</th><th>Para quê</th><th>Em qual banco</th></tr>
 <tr><td><code>payments</code>, <code>invoices</code></td><td>do sistema (intocadas)</td><td>estado atual</td><td>banco principal</td></tr>
+<tr><td><code>orders_read</code></td><td>do sistema</td><td>projeção dos pedidos (Event Sourcing): lista por cliente, reconstruível</td><td>banco principal</td></tr>
 <tr><td><code>es_streams</code></td><td>da biblioteca</td><td>versão atual, impressão digital e cópia de cada linha (conflito de versão, detecção do legado, restauração de excluídos)</td><td>banco principal: é gravada <strong>na mesma transação</strong> de <code>payments</code></td></tr>
 <tr><td><code>es_settings</code></td><td>da biblioteca</td><td>marcadores internos (ex.: carga inicial concluída)</td><td>banco principal</td></tr>
 <tr><td><code>es_events</code></td><td>da biblioteca</td><td>os eventos: intenção, metadados e cópia da linha (append-only)</td><td>no banco do histórico: o principal (exemplo 1) ou o <code>eventstore</code> (exemplo 2)</td></tr>
@@ -331,7 +394,7 @@ MySqlEventStoreSchema.GenerateScript(0, SchemaParts.SameDatabase);      // es_st
 // Exemplo 2: um script para cada banco
 MySqlEventStoreSchema.GenerateScript(0, SchemaParts.StateDatabase);     // banco principal: es_streams, es_settings, es_outbox
 MySqlEventStoreSchema.GenerateScript(0, SchemaParts.EventLogDatabase);  // eventstore: es_events</code></pre>
-<h2 id="s10">9. Event store no mesmo banco ou em outro banco</h2>
+<h2 id="s11">9. Event store no mesmo banco ou em outro banco</h2>
 <p>Onde os eventos ficam é <strong>decisão de quem implementa</strong>, por configuração. Os comandos (seção 5) e as consultas (seção 6) são <strong>os mesmos</strong> nas duas opções.</p>
 <pre><code>"EventStore": { "Mode": "SameDatabase" }          // padrão: es_events no banco da tabela payments
 "EventStore": { "Mode": "SeparateDatabase" }      // es_events em outro banco (ConnectionStrings:EventStore)</code></pre>
@@ -354,7 +417,7 @@ if (eventStore.IsSeparate)
 <li>altere ou exclua um pagamento: grava normalmente, e a etiqueta mostra <code>N na outbox</code> em vermelho, com o erro;</li>
 <li><code>docker start es-outro-banco-eventstore</code>: em poucos segundos a outbox esvazia e o histórico volta completo.</li>
 </ol>
-<h2 id="s11">10. Os dois exemplos e os bancos de cada um</h2>
+<h2 id="s12">10. Os dois exemplos e os bancos de cada um</h2>
 <p>O Docker sobe <strong>dois exemplos independentes</strong> da mesma aplicação. Cada um tem a <strong>sua API, o seu frontend e os seus bancos</strong>; nada é compartilhado entre eles. O código é o mesmo: a única diferença é <strong>onde o histórico (os eventos) é guardado</strong>, decidido por configuração (seção 9).</p>
 <table>
 <tr><th></th><th><strong>Exemplo 1: histórico no mesmo banco</strong></th><th><strong>Exemplo 2: histórico em outro banco</strong></th></tr>
@@ -371,6 +434,7 @@ docker compose up -d --build outro-banco-web    # só o exemplo 2</code></pre>
 <pre><code>es-mesmo-banco-mysql (13307)
 └── banco payments
     ├── payments           ← a tabela legada (estado atual)
+    ├── orders_read        ← projeção dos pedidos (modo Event Sourcing): só para listar
     ├── es_streams         ← controle: versão atual e cópia de cada pagamento
     ├── es_events          ← o histórico: todos os eventos
     ├── es_settings        ← marcador: carga inicial já feita
@@ -386,6 +450,7 @@ docker compose up -d --build outro-banco-web    # só o exemplo 2</code></pre>
 <pre><code>es-outro-banco-mysql (13308)                      es-outro-banco-eventstore (13309)
 └── banco payments                                └── banco eventstore
     ├── payments           ← a tabela legada          ├── es_events          ← o histórico fica AQUI
+    ├── orders_read        ← projeção dos pedidos     │
     ├── es_streams         ← controle de versões      └── es_schema_history  ← versão do schema (parte: event-log)
     ├── es_outbox          ← "caixa de saída" ──────────────▲ (~1 segundo depois)
     ├── es_settings        ← marcador: carga inicial já feita
@@ -430,7 +495,7 @@ ORDER BY position;</code></pre>
 <pre><code>dotnet run --project src/Payments.Api --launch-profile http               # exemplo 1 (porta 5098)
 dotnet run --project src/Payments.Api --launch-profile http-outro-banco   # exemplo 2 (porta 5099)</code></pre>
 <p>O perfil <code>http-outro-banco</code> só troca três configurações: <code>EventStore__Mode</code>, <code>ConnectionStrings__Payments</code> e <code>ConnectionStrings__EventStore</code>.</p>
-<h2 id="s12">11. Como experimentar</h2>
+<h2 id="s13">11. Como experimentar</h2>
 <pre><code>git clone --recurse-submodules https://github.com/marraia/poc-eventsourcing-library.git
 cd poc-eventsourcing-library
 docker compose up -d --build</code></pre>
@@ -441,7 +506,8 @@ docker compose up -d --build</code></pre>
 <li>use <strong>Simular processo legado</strong> para mudar o valor direto no banco e veja a mudança entrar no histórico como <strong>fora do sistema</strong>;</li>
 <li>exclua (a linha some da tabela) e restaure (a linha volta igual);</li>
 <li>abra as abas <strong>Histórico</strong>, <strong>Viagem no tempo</strong>, <strong>Comparar versões</strong> e <strong>Eventos brutos</strong>;</li>
-<li>abra a <strong>Auditoria do cliente</strong>.</li>
+<li>abra a <strong>Auditoria do cliente</strong>;</li>
+<li>no menu <strong>Pedidos ES</strong>, veja o modo Event Sourcing puro: crie um pedido, adicione itens, mova o controle "Estado na versão" e compare com pagamentos e faturas (seção 7.2).</li>
 </ol>
 <p>Para entender os dois exemplos e olhar os bancos de cada um, veja a seção 10.</p>
   <footer>Versão Markdown: <code>usando-a-biblioteca.md</code></footer>

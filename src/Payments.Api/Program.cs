@@ -27,6 +27,7 @@ app.MapScalarApiReference(); // UI em /scalar
 app.MapGet("/", () => Results.Redirect("/scalar")).ExcludeFromDescription();
 app.MapPaymentEndpoints(includeDemoRoutes: app.Environment.IsDevelopment());
 app.MapInvoiceEndpoints();
+app.MapOrderEndpoints();
 
 app.Run();
 

@@ -1,7 +1,8 @@
 # POC — Pagamentos com Event Sourcing (.NET 10 + MySQL)
 
 > **Esta POC é o primeiro sistema a usar a biblioteca [Marraia.EventSourcing](https://github.com/marraia/marraia-eventsourcing)**,
-> no modo **Histórico de eventos**, estilo B. Ela começou como cópia da branch `feature/mysql-read-model` de
+> nos **dois modos**: **Histórico de eventos** (estilo B) para as tabelas que já existem (`payments`, `invoices`) e
+> **Event Sourcing puro** para uma entidade nova (pedidos). Ela começou como cópia da branch `feature/mysql-read-model` de
 > [poc-eventsourcing](https://github.com/marraia/poc-eventsourcing), que continua intocada como referência.
 > O event store, a reconciliação e o histórico que eram código próprio daqui foram substituídos pela biblioteca.
 
@@ -14,6 +15,9 @@ API para incluir, alterar e excluir pagamentos, guardando **tudo** o que acontec
   O evento vai para tabelas novas do mesmo MySQL (`es_events`, `es_streams`...), com o estado da linha depois da mudança.
 - O que processos legados gravam direto na tabela também entra no histórico (**reconciliação** da biblioteca, a cada 10s).
 - Histórico, viagem no tempo, comparação entre versões, auditoria e excluídos vêm prontos da biblioteca.
+- **Pedidos** mostram o outro modo, o **Event Sourcing puro**: não há tabela com o estado, o pedido é reconstruído a
+  partir dos eventos (agregado `Order` + `IAggregateRepository`), e a lista vem de uma projeção (`orders_read`)
+  atualizada na mesma transação e reconstruível. Comparação dos dois modos: seção 7.2 do guia.
 
 Como a POC usa a biblioteca, passo a passo: [`docs/usando-a-biblioteca.md`](docs/usando-a-biblioteca.md)
 (ou [`.html`](docs/usando-a-biblioteca.html)).
@@ -126,6 +130,7 @@ O header `X-User-Id` identifica quem fez a operação. Na POC é um header; em p
 | Aba **Comparar versões** | diff entre duas versões quaisquer, com os campos alterados destacados | `/compare` |
 | Aba **Eventos brutos** | as linhas da tabela `es_events` (da biblioteca): evento, metadados e cópia da linha | `/events` |
 | Página **Faturas** | segunda tabela no mesmo event store (`invoices`, chave `BIGINT AUTO_INCREMENT`): emitir, alterar, pagar, cancelar, excluir e restaurar com o mesmo id, com histórico | `/customers/{id}/invoices`, `/invoices/{id}/*` |
+| Página **Pedidos ES** | modo **Event Sourcing puro**: criar pedido, adicionar/remover itens, enviar, cancelar, excluir e restaurar (eventos); "Estado na versão" reconstrói o pedido reaplicando os eventos; JSON de cada evento; reconstruir a projeção `orders_read` | `/customers/{id}/orders`, `/orders/{id}/*`, `/admin/projections/orders/rebuild` |
 | Página **Auditoria do cliente** | tudo o que aconteceu com os pagamentos do cliente (inclusive fora do sistema), com resumo e filtros | `/payments/audit` |
 
 ### Organização do frontend (React 19 + TypeScript + Vite, sem outras dependências)
@@ -245,6 +250,11 @@ Cada evento tem metadados (`occurredAt`, `performedBy`, `correlationId`, `source
 | GET/POST | `/customers/{customerId}/invoices` | lista (excluídas vêm do histórico) e emite faturas |
 | PUT/POST | `/invoices/{id}`, `/invoices/{id}/pay`, `/cancel`, `/delete`, `/restore` | comandos da fatura |
 | GET | `/invoices/{id}/history` | histórico da fatura com o diff de cada versão |
+| GET/POST | `/customers/{customerId}/orders` | pedidos (Event Sourcing): lista da projeção `orders_read` + excluídos do histórico; cria pedido |
+| GET | `/orders/{id}?version=N` | o pedido reconstruído dos eventos (na versão N, se informada) |
+| POST | `/orders/{id}/items`, `/items/remove`, `/ship`, `/cancel`, `/delete`, `/restore` | comandos do pedido (cada um vira evento) |
+| GET | `/orders/{id}/history` | histórico do pedido com o diff de cada versão e o evento gravado |
+| POST | `/admin/projections/orders/rebuild` | reescreve a projeção `orders_read` a partir dos eventos |
 | POST | `/admin/legacy/reconcile` | roda a reconciliação agora, em todas as tabelas (o worker da biblioteca roda sozinho a cada 10s) |
 | POST | `/admin/legacy/import-baseline` | carga inicial (idempotente; também roda na subida da API) |
 | POST | `/admin/legacy/simulate/...` | **só em Development:** SQL direto na tabela, como um processo legado |

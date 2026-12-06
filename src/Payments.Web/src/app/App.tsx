@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AuditPage } from '../features/audit/AuditPage'
 import { InvoicesPage } from '../features/invoices/InvoicesPage'
+import { OrdersPage } from '../features/orders/OrdersPage'
 import { PaymentsPage } from '../features/payments/PaymentsPage'
 import { Header, type Page } from './Header'
 import { useSession } from './session'
@@ -30,6 +31,7 @@ export function App() {
       <Header page={page} onNavigate={setPage} />
       {page === 'payments' && <PaymentsPage selectedId={selectedId} onSelect={select} />}
       {page === 'invoices' && <InvoicesPage key={customerId} />}
+      {page === 'orders' && <OrdersPage key={customerId} />}
       {page === 'audit' && <AuditPage onOpenPayment={openPayment} />}
     </div>
   )

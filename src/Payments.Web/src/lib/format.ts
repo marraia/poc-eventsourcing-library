@@ -34,7 +34,13 @@ export const FIELD_LABELS: Record<string, string> = {
   total: 'Total',
   dueDate: 'Vencimento',
   status: 'Situação',
+  itemCount: 'Quantidade de itens',
+  items: 'Itens',
+  orderId: 'Pedido',
+  customerId: 'Cliente',
 }
+
+export const ORDER_STATUS_LABELS: Record<string, string> = { Open: 'Em aberto', Shipped: 'Enviado', Cancelled: 'Cancelado' }
 
 export const INVOICE_STATUS_LABELS: Record<string, string> = { Open: 'Em aberto', Paid: 'Paga', Cancelled: 'Cancelada' }
 

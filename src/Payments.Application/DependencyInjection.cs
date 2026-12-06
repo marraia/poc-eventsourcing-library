@@ -26,6 +26,10 @@ public static class DependencyInjection
         services.AddScoped<InvoiceCommands>();
         services.AddScoped<InvoiceQueries>();
 
+        // Pedidos: modo Event Sourcing puro (agregado Order + IAggregateRepository).
+        services.AddScoped<Orders.OrderCommands>();
+        services.AddScoped<Orders.OrderQueries>();
+
         return services;
     }
 }

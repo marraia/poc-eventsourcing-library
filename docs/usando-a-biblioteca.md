@@ -228,6 +228,99 @@ SELECT stream_type, COUNT(*) FROM es_events GROUP BY stream_type;   -- payment e
 SELECT * FROM invoices;
 ```
 
+## 7.2 Pedidos: o modo Event Sourcing puro
+
+Pagamentos e faturas usam o modo **Histórico de eventos**, porque já existem numa tabela da qual outros processos
+dependem. **Pedidos** são uma entidade **nova**, então usam o outro modo da biblioteca, o **Event Sourcing puro**: não
+existe tabela `orders` com o estado. O pedido **é** a sequência dos seus eventos.
+
+| | Pagamentos e faturas (Histórico de eventos) | Pedidos (Event Sourcing puro) |
+|---|---|---|
+| Registro | `AddEventJournal<PaymentState, Guid>(...)` | `AddEventSourced<Order, Guid>(...)` |
+| Onde está o estado atual | na tabela `payments` / `invoices` | **nos eventos** (reconstruído a cada leitura) |
+| Quem grava | o repositório do sistema + `RecordAsync` | o `IAggregateRepository` da biblioteca |
+| Regras de negócio | nos handlers, como sempre | no agregado `Order` (`Raise` / `When`) |
+| O evento guarda | intenção + cópia da linha | só o fato (item, preço, motivo) |
+| Exclusão | DELETE físico + evento | só o evento `order-deleted` |
+| Restaurar | `RestoreRowAsync` recria a linha | o evento `order-restored` |
+| Mudanças feitas direto no banco | detectadas (reconciliação) | não existem: só a biblioteca grava |
+| Lista por cliente | `SELECT` na tabela | projeção `orders_read` (reconstruível) |
+
+**O agregado** (`src/Payments.Domain/Orders/Order.cs`): o comando valida e gera o evento; o `When` só aplica.
+
+```csharp
+public sealed class Order : AggregateRoot<Guid>, IHasState<OrderState>
+{
+    private Order() { }   // a biblioteca usa para reconstruir o pedido a partir dos eventos
+
+    public void AddItem(string sku, int quantity, decimal unitPrice)
+    {
+        EnsureOpen("receber itens");                                   // regra
+        Raise(new OrderItemAdded(sku, quantity, unitPrice));          // fato
+    }
+
+    protected override void When(IDomainEvent e)
+    {
+        switch (e)
+        {
+            case OrderPlaced x: Id = x.OrderId; CustomerId = x.CustomerId; Status = OrderStatus.Open; break;
+            case OrderItemAdded x: _lines.Add(new OrderLine(x.Sku, x.Quantity, x.UnitPrice)); break;
+            // ...
+        }
+    }
+
+    public OrderState ToState() => ...;   // o que aparece no histórico e no diff
+}
+```
+
+**Registro** (`src/Payments.Infrastructure/DependencyInjection.cs`), no mesmo `AddEventSourcing` dos journals:
+
+```csharp
+.AddEventSourced<Order, Guid>("order", s => s
+    .PartitionBy(o => o.CustomerId)          // auditoria e excluídos por cliente
+    .Project<OrdersReadProjection>())        // tabela orders_read, na mesma transação dos eventos
+```
+
+**Os comandos** (`src/Payments.Application/Orders/OrderUseCases.cs`): sem tabela, sem Unit of Work, sem `RecordAsync`.
+
+```csharp
+var order = Order.Place(Guid.CreateVersion7(), customerId, description);
+await orders.CreateAsync(order, ct);                                               // evento order-placed, versão 1
+
+await orders.UpdateAsync(orderId, o => o.AddItem(sku, qty, price), expectedVersion, ct);   // 409 se a versão mudou
+```
+
+O `UpdateAsync` faz tudo numa transação: trava o pedido em `es_streams`, lê os eventos, reconstrói o `Order`, confere
+a versão, executa o método, grava os eventos novos e atualiza a projeção `orders_read`.
+
+**A projeção** (`src/Payments.Infrastructure/Orders/OrdersReadProjection.cs`) grava a partir do estado do agregado
+(upsert; `DELETE` quando o pedido está excluído). Por isso é idempotente e pode ser reconstruída:
+`POST /admin/projections/orders/rebuild` (ou o link na tela) reescreve a tabela a partir dos eventos. A tabela é da
+aplicação (script `docker/mysql/init/03-orders-read-model.sql`), não da biblioteca.
+
+**Leitura:**
+
+| Pergunta | De onde vem |
+|---|---|
+| pedidos do cliente | projeção `orders_read` (excluídos: `IEventHistory.GetDeletedAsync`) |
+| o pedido agora | `orders.FindAsync(id)`: reaplica todos os eventos |
+| o pedido na versão 3 | `orders.FindAtVersionAsync(id, 3)`: reaplica os eventos 1 a 3 |
+| histórico, diff, auditoria | `IEventHistory<OrderState, Guid>`, o mesmo de pagamentos e faturas |
+
+**No banco:** os eventos dos pedidos ficam nas mesmas `es_streams` e `es_events` (ou `es_outbox`), com
+`stream_type = 'order'`. Em `es_streams` o pedido não tem impressão digital nem cópia de linha (não há linha).
+
+**Com o histórico em outro banco (exemplo 2):** funciona igual, mas aqui **gravar e ler o pedido dependem do
+`eventstore` estar no ar**, porque o estado vem dos eventos. Pagamentos e faturas continuam gravando sem ele.
+
+**Na tela:** menu **Pedidos ES**: criar, adicionar e remover itens, enviar, cancelar, excluir, restaurar, o controle
+"Estado na versão" (viagem no tempo reconstruída dos eventos) e o JSON de cada evento gravado.
+
+```sql
+SELECT version, event_type, performed_by, data FROM es_events WHERE stream_type = 'order' ORDER BY stream_id, version;
+SELECT * FROM orders_read;   -- projeção: pode apagar e reconstruir
+```
+
 ## 8. O que fica no banco
 
 A biblioteca cria **só as tabelas que o papel de cada banco exige**; nenhuma fica vazia sem uso.
@@ -235,6 +328,7 @@ A biblioteca cria **só as tabelas que o papel de cada banco exige**; nenhuma fi
 | Tabela | De quem | Para quê | Em qual banco |
 |---|---|---|---|
 | `payments`, `invoices` | do sistema (intocadas) | estado atual | banco principal |
+| `orders_read` | do sistema | projeção dos pedidos (Event Sourcing): lista por cliente, reconstruível | banco principal |
 | `es_streams` | da biblioteca | versão atual, impressão digital e cópia de cada linha (conflito de versão, detecção do legado, restauração de excluídos) | banco principal: é gravada **na mesma transação** de `payments` |
 | `es_settings` | da biblioteca | marcadores internos (ex.: carga inicial concluída) | banco principal |
 | `es_events` | da biblioteca | os eventos: intenção, metadados e cópia da linha (append-only) | no banco do histórico: o principal (exemplo 1) ou o `eventstore` (exemplo 2) |
@@ -315,6 +409,7 @@ docker compose up -d --build outro-banco-web    # só o exemplo 2
 es-mesmo-banco-mysql (13307)
 └── banco payments
     ├── payments           ← a tabela legada (estado atual)
+    ├── orders_read        ← projeção dos pedidos (modo Event Sourcing): só para listar
     ├── es_streams         ← controle: versão atual e cópia de cada pagamento
     ├── es_events          ← o histórico: todos os eventos
     ├── es_settings        ← marcador: carga inicial já feita
@@ -335,6 +430,7 @@ Ou grava tudo, ou nada. O histórico nunca fica atrasado, e **uma conexão só m
 es-outro-banco-mysql (13308)                      es-outro-banco-eventstore (13309)
 └── banco payments                                └── banco eventstore
     ├── payments           ← a tabela legada          ├── es_events          ← o histórico fica AQUI
+    ├── orders_read        ← projeção dos pedidos     │
     ├── es_streams         ← controle de versões      └── es_schema_history  ← versão do schema (parte: event-log)
     ├── es_outbox          ← "caixa de saída" ──────────────▲ (~1 segundo depois)
     ├── es_settings        ← marcador: carga inicial já feita
@@ -432,6 +528,8 @@ Abra http://localhost:5174 (event store no mesmo banco) ou http://localhost:5175
 3. use **Simular processo legado** para mudar o valor direto no banco e veja a mudança entrar no histórico como **fora do sistema**;
 4. exclua (a linha some da tabela) e restaure (a linha volta igual);
 5. abra as abas **Histórico**, **Viagem no tempo**, **Comparar versões** e **Eventos brutos**;
-6. abra a **Auditoria do cliente**.
+6. abra a **Auditoria do cliente**;
+7. no menu **Pedidos ES**, veja o modo Event Sourcing puro: crie um pedido, adicione itens, mova o controle
+   "Estado na versão" e compare com pagamentos e faturas (seção 7.2).
 
 Para entender os dois exemplos e olhar os bancos de cada um, veja a seção 10.
